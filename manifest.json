@@ -1,6 +1,8 @@
 {
   "name": "dnbmaker",
+  "author": "LESTR",
+  "entry": "dist/extension.js",
   "version": "1.0.0",
-  "description": "Pattern generator by lestrmusic",
+  "minimumApiVersion": "1.0.0"
   "main": "dist/extension.js"
 }
