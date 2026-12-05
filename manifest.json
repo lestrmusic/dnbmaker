@@ -4,5 +4,5 @@
   "version": "1.0.0",
   "author": "lestrmusic",
   "description": "Drum & Bass audio pattern generator",
-  "main": "dist/extension.js"
+  "entry": "dist/extension.js"
 }
