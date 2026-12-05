@@ -1,4 +1,4 @@
-import type { AudioClip, AudioTrack, WarpMode } from "@ableton-extensions/sdk";
+import type { AudioClip, AudioTrack } from "@ableton-extensions/sdk";
 
 export const EPS = 1e-6;
 export const HIT_MATCH_TOLERANCE = 0.015;
@@ -10,7 +10,7 @@ export const HAT_DUCK_SNARE_DB = -3;
 export const ASSIGNMENT_MEMORY_TTL_MS = 10 * 60 * 1000;
 
 export const DIALOG_WIDTH = 520;
-export const DIALOG_HEIGHT = 665;
+export const DIALOG_HEIGHT = 630;
 export const ERROR_DIALOG_WIDTH = 380;
 export const ERROR_DIALOG_HEIGHT = 210;
 
@@ -69,7 +69,6 @@ export interface DialogConfig {
   scToHatAdd: boolean;
   scFromKick: boolean;
   scFromSnare: boolean;
-  preservePitch: boolean;
   assignments: TrackRoleAssignment[];
 }
 
@@ -89,7 +88,6 @@ export interface RememberedUiState {
   scToHatAdd: boolean;
   scFromKick: boolean;
   scFromSnare: boolean;
-  preservePitch: boolean;
   byKey: Record<string, RememberedAssignmentEntry>;
 }
 
@@ -103,7 +101,5 @@ export interface ResolvedClipPlacement {
   startTime: number;
   duration: number;
   filePath: string;
-  isWarped: boolean;
-  warpMode: WarpMode;
   name: string;
 }
