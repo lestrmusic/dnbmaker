@@ -22,6 +22,30 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+const GRAIN_SCRIPT = `
+  (function renderGrain() {
+    var c = document.createElement("canvas");
+    c.width = 180;
+    c.height = 180;
+    var ctx = c.getContext("2d");
+    if (!ctx) return;
+    var img = ctx.createImageData(c.width, c.height);
+    var d = img.data;
+    for (var i = 0; i < d.length; i += 4) {
+      var v = (Math.random() * 255) | 0;
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+      d[i + 3] = 34;
+    }
+    ctx.putImageData(img, 0, 0);
+    var layer = document.getElementById("grainLayer");
+    if (layer) {
+      layer.style.backgroundImage = "url(" + c.toDataURL("image/png") + ")";
+    }
+  })();
+`;
+
 export function buildDialogUrl(
   sources: SourceTrackInfo[],
   savedState: RememberedUiState | null,
@@ -36,7 +60,6 @@ export function buildDialogUrl(
   const initialScToHatAdd: boolean = savedState ? savedState.scToHatAdd : false;
   const initialScFromKick: boolean = savedState ? savedState.scFromKick : true;
   const initialScFromSnare: boolean = savedState ? savedState.scFromSnare : true;
-  const initialPreservePitch: boolean = savedState ? Boolean(savedState.preservePitch) : false;
 
   const roleOptionsHtml = (selected: TrackRoleAssignment): string => {
     const allChoices: TrackRoleAssignment[] = [...ALL_ROLES, ROLE_DONT_USE];
@@ -55,7 +78,7 @@ export function buildDialogUrl(
           <div class="track-row">
             <div class="track-info">
               <div class="track-name" title="${escapeHtml(src.trackName)}">${escapeHtml(src.trackName)}</div>
-              <div class="clip-name" title="${escapeHtml(src.clipName || src.fileBaseName)}">${escapeHtml(src.clipName || src.fileBaseName || "Audio Clip")}</div>
+              <div class="clip-name" title="${escapeHtml(src.clipName \vert{}\vert{} src.fileBaseName)}">${escapeHtml(src.clipName || src.fileBaseName || "Audio Clip")}</div>
             </div>
             <select class="role-select" data-track-idx="${src.index}">
               ${roleOptionsHtml(src.suggestedRole)}
@@ -83,22 +106,41 @@ export function buildDialogUrl(
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #2c353c;
-    color: #e6edf2;
+    background-color: #2b060c;
+    background-image:
+      radial-gradient(ellipse 98% 42% at 20% 26%, rgba(255, 146, 36, 0.9) 0%, rgba(235, 50, 18, 0.62) 40%, rgba(160, 12, 22, 0) 76%),
+      radial-gradient(ellipse 88% 48% at 74% 46%, rgba(232, 32, 20, 0.76) 0%, rgba(155, 10, 22, 0.36) 52%, rgba(44, 6, 12, 0) 82%),
+      linear-gradient(156deg, #b81116 0%, #c81b14 24%, #6a0914 62%, #26050b 100%);
+    color: #fff3eb;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     font-size: 13px;
+    position: relative;
+  }
+
+  .grain-layer {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.78;
+    mix-blend-mode: overlay;
+    background-repeat: repeat;
   }
 
   .app {
+    position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     height: 100%;
   }
 
   .topbar {
-    height: 34px;
-    background: #232b31;
-    border-bottom: 1px solid #3b464f;
+    height: 35px;
+    background: rgba(18, 6, 9, 0.74);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid rgba(255, 188, 138, 0.22);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -107,9 +149,10 @@ export function buildDialogUrl(
 
   .topbar-title {
     font-size: 14px;
-    font-weight: 600;
-    letter-spacing: 0.4px;
-    color: #ecf2f6;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    color: #fff6f0;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
   }
 
   .content {
@@ -118,7 +161,7 @@ export function buildDialogUrl(
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 8px;
+    gap: 9px;
     min-height: 0;
   }
 
@@ -129,19 +172,27 @@ export function buildDialogUrl(
   }
 
   fieldset.group {
-    border: 1px solid #7d8991;
-    border-radius: 6px;
+    border: 1px solid rgba(255, 194, 150, 0.28);
+    border-radius: 7px;
     padding: 7px 10px 9px 10px;
     min-width: 0;
+    background: rgba(19, 6, 9, 0.68);
+    backdrop-filter: blur(9px);
+    -webkit-backdrop-filter: blur(9px);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
   }
 
   fieldset.group legend {
     margin: 0 auto;
-    padding: 0 7px;
+    padding: 1px 8px;
     text-align: center;
-    font-size: 11.5px;
-    color: #dce4ea;
-    letter-spacing: 0.25px;
+    font-size: 11.2px;
+    font-weight: 700;
+    color: #ffe3ce;
+    letter-spacing: 0.45px;
+    background: rgba(24, 7, 11, 0.85);
+    border: 1px solid rgba(255, 186, 138, 0.22);
+    border-radius: 4px;
   }
 
   .pill-row {
@@ -153,32 +204,34 @@ export function buildDialogUrl(
     flex: 1;
     height: 27px;
     border-radius: 4px;
-    border: 1px solid #7d8991;
-    background: #252d33;
-    color: #cfd8df;
+    border: 1px solid rgba(255, 196, 154, 0.25);
+    background: rgba(255, 255, 255, 0.06);
+    color: #f3d7c6;
     font-size: 11.5px;
     font-weight: 600;
-    letter-spacing: 0.2px;
+    letter-spacing: 0.25px;
     cursor: pointer;
-    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
   }
 
   .pill-btn:hover {
-    background: #313c45;
+    background: rgba(255, 138, 61, 0.2);
+    border-color: rgba(255, 178, 120, 0.5);
   }
 
   .pill-btn.active {
-    background: #2f4450;
-    border-color: #59b4d9;
+    background: linear-gradient(135deg, rgba(255, 112, 34, 0.92), rgba(217, 34, 34, 0.92));
+    border-color: #ffb97a;
     color: #ffffff;
+    box-shadow: 0 0 10px rgba(255, 100, 32, 0.38);
   }
 
   .tracks-fieldset {
     flex: 1;
     display: flex;
     flex-direction: column;
-    min-height: 140px;
-    max-height: 215px;
+    min-height: 145px;
+    max-height: 225px;
   }
 
   .tracks-list {
@@ -195,12 +248,12 @@ export function buildDialogUrl(
   }
 
   .tracks-list::-webkit-scrollbar-track {
-    background: #232b31;
+    background: rgba(16, 4, 7, 0.55);
     border-radius: 3px;
   }
 
   .tracks-list::-webkit-scrollbar-thumb {
-    background: #5c6a75;
+    background: rgba(255, 142, 76, 0.45);
     border-radius: 3px;
   }
 
@@ -211,8 +264,8 @@ export function buildDialogUrl(
     gap: 10px;
     padding: 5px 8px;
     border-radius: 5px;
-    background: #252d33;
-    border: 1px solid #3c4750;
+    background: rgba(28, 9, 13, 0.72);
+    border: 1px solid rgba(255, 188, 144, 0.16);
   }
 
   .track-info {
@@ -223,7 +276,7 @@ export function buildDialogUrl(
   .track-name {
     font-size: 12.2px;
     font-weight: 600;
-    color: #e6edf2;
+    color: #fff4ec;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -231,7 +284,7 @@ export function buildDialogUrl(
 
   .clip-name {
     font-size: 10.8px;
-    color: #96a3ac;
+    color: #d6ada0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -241,9 +294,9 @@ export function buildDialogUrl(
     width: 132px;
     height: 26px;
     border-radius: 4px;
-    border: 1px solid #7d8991;
-    background: #1f262c;
-    color: #eef3f7;
+    border: 1px solid rgba(255, 188, 142, 0.34);
+    background: #1b080c;
+    color: #fff3eb;
     font-family: inherit;
     font-size: 12px;
     padding: 0 6px;
@@ -252,21 +305,26 @@ export function buildDialogUrl(
     flex-shrink: 0;
   }
 
+  .role-select option {
+    background: #1b080c;
+    color: #fff3eb;
+  }
+
   .role-select:focus {
-    border-color: #59b4d9;
+    border-color: #ff9c4a;
   }
 
   .empty-tracks {
     margin: auto;
     text-align: center;
     font-size: 12.2px;
-    color: #e3b256;
+    color: #ffc57a;
     padding: 16px 8px;
   }
 
   .bottom-controls {
     display: grid;
-    grid-template-columns: 1.15fr 1.15fr;
+    grid-template-columns: 1.05fr 1.25fr;
     gap: 10px;
   }
 
@@ -284,9 +342,9 @@ export function buildDialogUrl(
 
   .sub-label {
     font-size: 10.8px;
-    font-weight: 600;
-    color: #9bb0be;
-    letter-spacing: 0.3px;
+    font-weight: 700;
+    color: #ffbe8f;
+    letter-spacing: 0.35px;
     padding: 0 5px;
     margin-bottom: 3px;
   }
@@ -294,7 +352,7 @@ export function buildDialogUrl(
   .sub-section + .sub-section {
     margin-top: 6px;
     padding-top: 5px;
-    border-top: 1px solid #44505a;
+    border-top: 1px solid rgba(255, 188, 144, 0.18);
   }
 
   .check-row {
@@ -308,41 +366,42 @@ export function buildDialogUrl(
   }
 
   .check-row:hover:not(.disabled) {
-    background: rgba(255, 255, 255, 0.05);
+    background: rgba(255, 150, 82, 0.12);
   }
 
   .check-row.disabled {
-    opacity: 0.4;
+    opacity: 0.38;
     cursor: default;
   }
 
   .checkbox {
     width: 16px;
     height: 16px;
-    border: 1.5px solid #8a969e;
+    border: 1.5px solid rgba(255, 194, 150, 0.48);
     border-radius: 4px;
-    background: #252d33;
+    background: rgba(22, 6, 10, 0.75);
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    transition: border-color 0.12s ease, background 0.12s ease;
+    transition: border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
   }
 
   .checkbox svg {
     width: 10px;
     height: 10px;
     opacity: 0;
-    stroke: #1b2227;
-    stroke-width: 2.8;
+    stroke: #1b0609;
+    stroke-width: 2.9;
     stroke-linecap: round;
     stroke-linejoin: round;
     fill: none;
   }
 
   .check-row.checked .checkbox {
-    background: #59b4d9;
-    border-color: #59b4d9;
+    background: linear-gradient(135deg, #ff9c42, #ff4d2e);
+    border-color: #ffd09c;
+    box-shadow: 0 0 8px rgba(255, 106, 40, 0.4);
   }
 
   .check-row.checked .checkbox svg {
@@ -351,7 +410,7 @@ export function buildDialogUrl(
 
   .check-label {
     font-size: 12px;
-    color: #e6edf2;
+    color: #fff3eb;
     font-weight: 500;
     white-space: nowrap;
   }
@@ -359,7 +418,7 @@ export function buildDialogUrl(
   .fill-var-row {
     display: flex;
     gap: 5px;
-    margin-top: 10px;
+    margin-top: 12px;
   }
 
   .fill-var-row .pill-btn {
@@ -367,29 +426,19 @@ export function buildDialogUrl(
     font-size: 11px;
   }
 
-  .sc-note {
-    margin-top: 6px;
-    font-size: 10.6px;
-    color: #96a3ac;
-    line-height: 1.3;
-    padding: 0 5px;
-  }
-
-  .pitch-bar {
-    border: 1px solid #7d8991;
-    border-radius: 6px;
-    padding: 6px 10px;
-    background: #262f36;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-
-  .pitch-hint {
-    font-size: 10.6px;
-    color: #96a3ac;
-    white-space: nowrap;
+  .sc-callout {
+    margin-top: 8px;
+    padding: 5px 7px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 156, 78, 0.62);
+    background: linear-gradient(90deg, rgba(255, 118, 36, 0.28), rgba(214, 28, 36, 0.3));
+    color: #ffe2c6;
+    font-size: 9.8px;
+    font-weight: 700;
+    letter-spacing: 0.45px;
+    text-align: center;
+    line-height: 1.25;
+    box-shadow: inset 0 0 8px rgba(255, 128, 48, 0.16);
   }
 
   .actions {
@@ -402,34 +451,40 @@ export function buildDialogUrl(
 
   .btn {
     flex: 1;
-    height: 31px;
+    height: 32px;
     border-radius: 5px;
-    border: 1px solid #8a969e;
-    background: #2c353c;
-    color: #eef3f7;
-    font-size: 12.4px;
-    font-weight: 600;
+    border: 1px solid rgba(255, 196, 154, 0.34);
+    background: rgba(22, 6, 10, 0.78);
+    color: #fff3eb;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
     cursor: pointer;
-    transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+    transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease, box-shadow 0.12s ease;
   }
 
   .btn:hover:not(:disabled) {
-    background: #37434d;
+    background: rgba(48, 14, 20, 0.88);
+    border-color: rgba(255, 196, 154, 0.6);
   }
 
   .btn-primary {
-    border-color: #59b4d9;
-    background: #2f4450;
+    border-color: #ffbe82;
+    background: linear-gradient(135deg, #ff7c29, #d61f24);
+    color: #ffffff;
+    box-shadow: 0 3px 14px rgba(255, 86, 30, 0.4);
   }
 
   .btn-primary:hover:not(:disabled) {
-    background: #395564;
-    border-color: #74c5e6;
+    background: linear-gradient(135deg, #ff903d, #e82c2c);
+    border-color: #ffd7ae;
+    box-shadow: 0 4px 16px rgba(255, 108, 38, 0.55);
   }
 
   .btn:disabled {
-    opacity: 0.42;
+    opacity: 0.4;
     cursor: default;
+    box-shadow: none;
   }
 
   .footer {
@@ -438,11 +493,12 @@ export function buildDialogUrl(
     justify-content: center;
     gap: 7px;
     padding-top: 2px;
-    color: #96a3ac;
-    font-size: 13.2px;
-    letter-spacing: 0.2px;
+    color: rgba(255, 224, 204, 0.78);
+    font-size: 13px;
+    letter-spacing: 0.25px;
     pointer-events: none;
     cursor: default;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
   }
 
   .footer svg {
@@ -453,6 +509,7 @@ export function buildDialogUrl(
 </style>
 </head>
 <body>
+  <div class="grain-layer" id="grainLayer"></div>
   <div class="app">
     <div class="topbar">
       <div class="topbar-title">D&amp;B Pattern Generator</div>
@@ -510,7 +567,7 @@ export function buildDialogUrl(
         </fieldset>
 
         <fieldset class="group">
-          <legend>Sidechain</legend>
+          <legend>SIDECHAIN</legend>
           <div class="sub-section">
             <div class="sub-label">To:</div>
             <div class="check-inline">
@@ -545,18 +602,8 @@ export function buildDialogUrl(
               </div>
             </div>
           </div>
-          <div class="sc-note">Uses clip gain for ducking</div>
+          <div class="sc-callout">USING CLIP GAIN FOR DUCKING</div>
         </fieldset>
-      </div>
-
-      <div class="pitch-bar">
-        <div class="check-row" id="preservePitchCheck" role="checkbox" aria-checked="false" tabindex="0">
-          <div class="checkbox">
-            <svg viewBox="0 0 14 14"><polyline points="2.5 7.5 5.8 10.5 11.5 3.5"></polyline></svg>
-          </div>
-          <span class="check-label">Preserve Pitch Setting</span>
-        </div>
-        <span class="pitch-hint">Renders pre-FX (Warp OFF)</span>
       </div>
 
       <div class="actions">
@@ -586,6 +633,7 @@ export function buildDialogUrl(
   </div>
 
   <script>
+    ${GRAIN_SCRIPT}
     (function () {
       var hasSources = ${hasSources ? "true" : "false"};
       var DONT_USE_VALUE = ${JSON.stringify(ROLE_DONT_USE)};
@@ -597,322 +645,4 @@ export function buildDialogUrl(
         fillVariation: ${initialFillVar},
         scToHat: ${initialScToHat ? "true" : "false"},
         scToHatAdd: ${initialScToHatAdd ? "true" : "false"},
-        scFromKick: ${initialScFromKick ? "true" : "false"},
-        scFromSnare: ${initialScFromSnare ? "true" : "false"},
-        preservePitch: ${initialPreservePitch ? "true" : "false"}
-      };
-
-      var styleBtns = Array.prototype.slice.call(document.querySelectorAll("#styleRow .pill-btn"));
-      var lengthBtns = Array.prototype.slice.call(document.querySelectorAll("#lengthRow .pill-btn"));
-      var fillVarBtns = Array.prototype.slice.call(document.querySelectorAll("#fillVarRow .pill-btn"));
-      var roleSelects = Array.prototype.slice.call(document.querySelectorAll(".role-select"));
-
-      var fill8El = document.getElementById("fill8Check");
-      var fill16El = document.getElementById("fill16Check");
-      var scToHatEl = document.getElementById("scToHatCheck");
-      var scToHatAddEl = document.getElementById("scToHatAddCheck");
-      var scFromKickEl = document.getElementById("scFromKickCheck");
-      var scFromSnareEl = document.getElementById("scFromSnareCheck");
-      var preservePitchEl = document.getElementById("preservePitchCheck");
-      var generateBtn = document.getElementById("generateBtn");
-
-      function setCheckUi(el, checked, disabled) {
-        el.classList.toggle("checked", Boolean(checked));
-        el.classList.toggle("disabled", Boolean(disabled));
-        el.setAttribute("aria-checked", checked ? "true" : "false");
-      }
-
-      function syncUi() {
-        styleBtns.forEach(function (btn) {
-          btn.classList.toggle("active", btn.getAttribute("data-style") === state.style);
-        });
-        lengthBtns.forEach(function (btn) {
-          btn.classList.toggle("active", Number(btn.getAttribute("data-bars")) === state.bars);
-        });
-        fillVarBtns.forEach(function (btn) {
-          btn.classList.toggle("active", Number(btn.getAttribute("data-fill")) === state.fillVariation);
-        });
-
-        var disable16 = state.bars === 8;
-        setCheckUi(fill8El, state.fillBar8, false);
-        setCheckUi(fill16El, !disable16 && state.fillBar16, disable16);
-        setCheckUi(scToHatEl, state.scToHat, false);
-        setCheckUi(scToHatAddEl, state.scToHatAdd, false);
-        setCheckUi(scFromKickEl, state.scFromKick, false);
-        setCheckUi(scFromSnareEl, state.scFromSnare, false);
-        setCheckUi(preservePitchEl, state.preservePitch, false);
-
-        var anyAssigned = roleSelects.some(function (sel) {
-          return sel.value !== DONT_USE_VALUE;
-        });
-        generateBtn.disabled = !(hasSources && anyAssigned);
-      }
-
-      function sendResult(resultString) {
-        var msg = { method: "close_and_send", params: [String(resultString)] };
-        if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
-          window.chrome.webview.postMessage(msg);
-        } else if (
-          window.webkit &&
-          window.webkit.messageHandlers &&
-          window.webkit.messageHandlers.live &&
-          typeof window.webkit.messageHandlers.live.postMessage === "function"
-        ) {
-          window.webkit.messageHandlers.live.postMessage(msg);
-        }
-      }
-
-      function submitGenerate() {
-        if (generateBtn.disabled) return;
-        var assignments = roleSelects.map(function (sel) {
-          return sel.value;
-        });
-        sendResult(
-          JSON.stringify({
-            style: state.style,
-            bars: state.bars,
-            fillBar8: state.fillBar8,
-            fillBar16: state.bars === 16 && state.fillBar16,
-            fillVariation: state.fillVariation,
-            scToHat: state.scToHat,
-            scToHatAdd: state.scToHatAdd,
-            scFromKick: state.scFromKick,
-            scFromSnare: state.scFromSnare,
-            preservePitch: state.preservePitch,
-            assignments: assignments
-          })
-        );
-      }
-
-      styleBtns.forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          state.style = btn.getAttribute("data-style");
-          if (state.style === "ROLLING") state.fillVariation = 1;
-          else if (state.style === "STANDARD") state.fillVariation = 2;
-          else if (state.style === "STRAIGHT") state.fillVariation = 3;
-          syncUi();
-        });
-      });
-
-      lengthBtns.forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          var nextBars = Number(btn.getAttribute("data-bars"));
-          if (nextBars !== state.bars) {
-            state.bars = nextBars;
-            if (nextBars === 8) {
-              state.fillBar8 = true;
-            } else {
-              state.fillBar8 = false;
-              state.fillBar16 = true;
-            }
-          }
-          syncUi();
-        });
-      });
-
-      fillVarBtns.forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          state.fillVariation = Number(btn.getAttribute("data-fill"));
-          syncUi();
-        });
-      });
-
-      function bindToggle(el, getter, setter, isDisabledFn) {
-        function toggle() {
-          if (isDisabledFn && isDisabledFn()) return;
-          setter(!getter());
-          syncUi();
-        }
-        el.addEventListener("click", toggle);
-        el.addEventListener("keydown", function (e) {
-          if (e.key === " " || e.key === "Spacebar") {
-            e.preventDefault();
-            toggle();
-          }
-        });
-      }
-
-      bindToggle(
-        fill8El,
-        function () { return state.fillBar8; },
-        function (v) { state.fillBar8 = v; },
-      );
-      bindToggle(
-        fill16El,
-        function () { return state.fillBar16; },
-        function (v) { state.fillBar16 = v; },
-        function () { return state.bars === 8; },
-      );
-      bindToggle(
-        scToHatEl,
-        function () { return state.scToHat; },
-        function (v) { state.scToHat = v; },
-      );
-      bindToggle(
-        scToHatAddEl,
-        function () { return state.scToHatAdd; },
-        function (v) { state.scToHatAdd = v; },
-      );
-      bindToggle(
-        scFromKickEl,
-        function () { return state.scFromKick; },
-        function (v) { state.scFromKick = v; },
-      );
-      bindToggle(
-        scFromSnareEl,
-        function () { return state.scFromSnare; },
-        function (v) { state.scFromSnare = v; },
-      );
-      bindToggle(
-        preservePitchEl,
-        function () { return state.preservePitch; },
-        function (v) { state.preservePitch = v; },
-      );
-
-      roleSelects.forEach(function (sel) {
-        sel.addEventListener("change", syncUi);
-      });
-
-      generateBtn.addEventListener("click", submitGenerate);
-      document.getElementById("cancelBtn").addEventListener("click", function () {
-        sendResult("cancel");
-      });
-
-      document.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          sendResult("cancel");
-        } else if (e.key === "Enter") {
-          e.preventDefault();
-          submitGenerate();
-        }
-      });
-
-      syncUi();
-    })();
-  </script>
-</body>
-</html>`;
-
-  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
-}
-
-function buildErrorDialogUrl(message: string): string {
-  const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<title>D&amp;B Pattern Generator — Error</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
-  html, body {
-    width: 100%; height: 100%; overflow: hidden;
-    background: #2c353c; color: #e6edf2;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    font-size: 13px;
-  }
-  .app { display: flex; flex-direction: column; height: 100%; }
-  .topbar {
-    height: 34px; background: #232b31; border-bottom: 1px solid #3b464f;
-    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-  }
-  .topbar-title { font-size: 14px; font-weight: 600; color: #e37b74; }
-  .content {
-    flex: 1; padding: 14px 16px; display: flex; flex-direction: column;
-    justify-content: space-between; gap: 12px;
-  }
-  .error-box {
-    border: 1.5px solid #cf6760; border-radius: 7px; background: #362829;
-    padding: 10px 13px; font-size: 12.4px; line-height: 1.44;
-    color: #f4e8e7; text-align: center; overflow-wrap: anywhere;
-  }
-  .actions { display: flex; justify-content: center; }
-  .btn {
-    width: 110px; height: 30px; border-radius: 5px;
-    border: 1px solid #59b4d9; background: #2f4450; color: #eef3f7;
-    font-size: 12.2px; font-weight: 600; cursor: pointer;
-  }
-  .btn:hover { background: #395564; border-color: #74c5e6; }
-</style>
-</head>
-<body>
-  <div class="app">
-    <div class="topbar"><div class="topbar-title">D&amp;B Pattern Generator — Error</div></div>
-    <div class="content">
-      <div class="error-box">${escapeHtml(message)}</div>
-      <div class="actions"><button type="button" class="btn" id="okBtn">OK</button></div>
-    </div>
-  </div>
-  <script>
-    (function () {
-      function closeDialog() {
-        var msg = { method: "close_and_send", params: ["ok"] };
-        if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
-          window.chrome.webview.postMessage(msg);
-        } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.live) {
-          window.webkit.messageHandlers.live.postMessage(msg);
-        }
-      }
-      document.getElementById("okBtn").addEventListener("click", closeDialog);
-      document.addEventListener("keydown", function (e) {
-        if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); closeDialog(); }
-      });
-    })();
-  </script>
-</body>
-</html>`;
-
-  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
-}
-
-export async function showErrorDialog(
-  context: ExtensionContext<"1.0.0">,
-  message: string,
-): Promise<void> {
-  try {
-    await context.ui.showModalDialog(
-      buildErrorDialogUrl(message),
-      ERROR_DIALOG_WIDTH,
-      ERROR_DIALOG_HEIGHT,
-    );
-  } catch {
-    // Ignore if dialog was dismissed
-  }
-}
-
-export function parseDialogConfig(raw: string, expectedTrackCount: number): DialogConfig | null {
-  if (!raw || raw === "cancel") return null;
-
-  try {
-    const parsed = JSON.parse(raw) as Partial<DialogConfig>;
-    if (!parsed || typeof parsed !== "object") return null;
-
-    const style: StyleName =
-      parsed.style === "STANDARD" || parsed.style === "STRAIGHT" ? parsed.style : "ROLLING";
-    const bars: 8 | 16 = parsed.bars === 8 ? 8 : 16;
-    const fillVariation: FillVariation =
-      parsed.fillVariation === 2 || parsed.fillVariation === 3 ? parsed.fillVariation : 1;
-
-    const rawAssignments = Array.isArray(parsed.assignments) ? parsed.assignments : [];
-    const assignments: TrackRoleAssignment[] = [];
-    for (let i = 0; i < expectedTrackCount; i++) {
-      assignments.push(normalizeRoleValue(rawAssignments[i]));
-    }
-
-    return {
-      style,
-      bars,
-      fillBar8: Boolean(parsed.fillBar8),
-      fillBar16: bars === 16 && Boolean(parsed.fillBar16),
-      fillVariation,
-      scToHat: Boolean(parsed.scToHat),
-      scToHatAdd: Boolean(parsed.scToHatAdd),
-      scFromKick: Boolean(parsed.scFromKick),
-      scFromSnare: Boolean(parsed.scFromSnare),
-      preservePitch: Boolean(parsed.preservePitch),
-      assignments,
-    };
-  } catch {
-    return null;
-  }
-}
+        scFromKick:
