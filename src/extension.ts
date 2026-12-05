@@ -18,6 +18,7 @@ const FADE_OUT_MS = 3;
 const SNARE_GHOST_GAIN_DB = -9;
 const HAT_DUCK_KICK_DB = -5;
 const HAT_DUCK_SNARE_DB = -3;
+const ASSIGNMENT_MEMORY_TTL_MS = 10 * 60 * 1000;
 
 const DIALOG_WIDTH = 520;
 const DIALOG_HEIGHT = 590;
@@ -62,6 +63,8 @@ interface SourceTrackInfo {
   clip: AudioClip<"1.0.0">;
   trackName: string;
   clipName: string;
+  fileBaseName: string;
+  filePath: string;
   suggestedRole: TrackRoleAssignment;
 }
 
@@ -74,6 +77,23 @@ interface DialogConfig {
   scKick: boolean;
   scSnare: boolean;
   assignments: TrackRoleAssignment[];
+}
+
+interface RememberedAssignmentEntry {
+  role: TrackRoleAssignment;
+  updatedAt: number;
+}
+
+interface RememberedUiState {
+  updatedAt: number;
+  style: StyleName;
+  bars: 8 | 16;
+  fillBar8: boolean;
+  fillBar16: boolean;
+  fillVariation: FillVariation;
+  scKick: boolean;
+  scSnare: boolean;
+  byKey: Record<string, RememberedAssignmentEntry>;
 }
 
 interface PatternEvent {
@@ -90,6 +110,8 @@ interface ResolvedClipPlacement {
   warpMode: WarpMode;
   name: string;
 }
+
+let inMemoryState: RememberedUiState | null = null;
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -109,12 +131,154 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function getSourceKeys(trackName: string, clipName: string, filePath: string): string[] {
+  const keys: string[] = [];
+  if (filePath) {
+    keys.push(`file:${filePath.toLowerCase()}|track:${trackName.trim().toLowerCase()}`);
+    keys.push(`file:${filePath.toLowerCase()}`);
+  }
+  keys.push(`track:${trackName.trim().toLowerCase()}|clip:${clipName.trim().toLowerCase()}`);
+  keys.push(`track:${trackName.trim().toLowerCase()}`);
+  return keys;
+}
+
+function getStateFilePath(context: ExtensionContext<"1.0.0">): string | null {
+  const dir = context.environment.storageDirectory ?? context.environment.tempDirectory;
+  if (!dir) return null;
+  return path.join(dir, "dnbmaker_state_v1.json");
+}
+
+async function loadRememberedState(
+  context: ExtensionContext<"1.0.0">,
+): Promise<RememberedUiState | null> {
+  const now = Date.now();
+  if (inMemoryState && now - inMemoryState.updatedAt <= ASSIGNMENT_MEMORY_TTL_MS) {
+    return inMemoryState;
+  }
+
+  const statePath = getStateFilePath(context);
+  if (!statePath) return null;
+
+  try {
+    const raw = await fs.readFile(statePath, "utf8");
+    const parsed = JSON.parse(raw) as RememberedUiState;
+    if (!parsed || typeof parsed !== "object" || typeof parsed.updatedAt !== "number") {
+      return null;
+    }
+    if (now - parsed.updatedAt > ASSIGNMENT_MEMORY_TTL_MS) {
+      return null;
+    }
+    inMemoryState = parsed;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function saveRememberedState(
+  context: ExtensionContext<"1.0.0">,
+  sources: SourceTrackInfo[],
+  config: DialogConfig,
+): Promise<void> {
+  const now = Date.now();
+  const prev = await loadRememberedState(context);
+  const byKey: Record<string, RememberedAssignmentEntry> = {};
+
+  if (prev && prev.byKey) {
+    for (const [k, entry] of Object.entries(prev.byKey)) {
+      if (entry && now - entry.updatedAt <= ASSIGNMENT_MEMORY_TTL_MS) {
+        byKey[k] = entry;
+      }
+    }
+  }
+
+  for (let i = 0; i < sources.length; i++) {
+    const src = sources[i]!;
+    const role = config.assignments[i];
+    if (!role) continue;
+    const keys = getSourceKeys(src.trackName, src.clipName, src.filePath);
+    for (const key of keys) {
+      byKey[key] = { role, updatedAt: now };
+    }
+  }
+
+  const nextState: RememberedUiState = {
+    updatedAt: now,
+    style: config.style,
+    bars: config.bars,
+    fillBar8: config.fillBar8,
+    fillBar16: config.fillBar16,
+    fillVariation: config.fillVariation,
+    scKick: config.scKick,
+    scSnare: config.scSnare,
+    byKey,
+  };
+
+  inMemoryState = nextState;
+
+  const statePath = getStateFilePath(context);
+  if (!statePath) return;
+
+  try {
+    await fs.mkdir(path.dirname(statePath), { recursive: true });
+    await fs.writeFile(statePath, JSON.stringify(nextState), "utf8");
+  } catch {
+    // Keep in-memory state if disk write is unavailable
+  }
+}
+
+function lookupRememberedRole(
+  state: RememberedUiState | null,
+  trackName: string,
+  clipName: string,
+  filePath: string,
+): TrackRoleAssignment | null {
+  if (!state || !state.byKey) return null;
+  const now = Date.now();
+  if (now - state.updatedAt > ASSIGNMENT_MEMORY_TTL_MS) return null;
+
+  const validRoles = new Set<string>([...ALL_ROLES, "Ignore"]);
+  const keys = getSourceKeys(trackName, clipName, filePath);
+  for (const key of keys) {
+    const entry = state.byKey[key];
+    if (
+      entry &&
+      now - entry.updatedAt <= ASSIGNMENT_MEMORY_TTL_MS &&
+      validRoles.has(entry.role)
+    ) {
+      return entry.role;
+    }
+  }
+  return null;
+}
+
+function normalizeSearchTokens(text: string): { normalized: string; tokens: string[] } {
+  const normalized = text
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .replace(/[^a-zа-яё0-9]+/g, " ")
+    .replace(/([a-zа-яё])(\d)/g, "$1 $2")
+    .replace(/(\d)([a-zа-яё])/g, "$1 $2")
+    .trim();
+
+  const tokens = normalized.length > 0 ? normalized.split(/\s+/) : [];
+  return { normalized, tokens };
+}
+
 function detectRoleFromText(
   trackName: string,
   clipName: string,
+  fileBaseName: string,
   usedRoles: Set<DrumRole>,
 ): TrackRoleAssignment {
-  const combined = `${trackName} ${clipName}`.toLowerCase();
+  const combinedRaw = `${trackName} ${clipName} ${fileBaseName}`;
+  const { normalized, tokens } = normalizeSearchTokens(combinedRaw);
+  const tokenSet = new Set(tokens);
+
+  const hasToken = (...candidates: string[]): boolean =>
+    candidates.some((c) => tokenSet.has(c));
+  const hasSubstr = (...candidates: string[]): boolean =>
+    candidates.some((c) => normalized.includes(c));
 
   const tryPick = (primary: DrumRole, secondary?: DrumRole): DrumRole => {
     if (!usedRoles.has(primary)) {
@@ -128,31 +292,56 @@ function detectRoleFromText(
     return primary;
   };
 
-  if (/\bghost\b/.test(combined) || /snare.*ghost|ghost.*snare/.test(combined)) {
+  if (hasToken("ghost", "ghosts") || hasSubstr("snare ghost", "ghost snare")) {
     return tryPick("Snare Ghost");
   }
-  if (/(hat|hihat|hh).*(add|open|2)|\bopen\s*hat\b|\boh\b/.test(combined)) {
+
+  if (
+    hasSubstr("hat add", "hihat add", "hi hat add", "open hat", "open hihat", "open hi hat") ||
+    (hasToken("hat", "hats", "hihat", "hh") && hasToken("add", "open", "oh", "2")) ||
+    hasToken("openhat", "oh")
+  ) {
     return tryPick("Hat Add");
   }
-  if (/tom.*(add|2|low|high)|\bperc\b|\bfill\b/.test(combined)) {
+
+  if (
+    hasSubstr("tom add", "perc", "fill") ||
+    (hasToken("tom", "toms") && hasToken("add", "2", "low", "high", "hi")) ||
+    hasToken("percussion", "bongo", "conga", "rim", "rimshot")
+  ) {
     return tryPick("Tom Add", "Tom");
   }
-  if (/\bkick\b|\bbd\b|bass\s*drum|kik/.test(combined)) {
+
+  if (
+    hasToken("kick", "kicks", "kik", "bd", "kickdrum", "bassdrum") ||
+    hasSubstr("bass drum", "kick")
+  ) {
     return tryPick("Kick");
   }
-  if (/\bsnare\b|\bsnr\b|\bsd\b|\bclap\b/.test(combined)) {
+
+  if (
+    hasToken("snare", "snares", "snr", "sd", "clap", "claps") ||
+    hasSubstr("snare")
+  ) {
     return tryPick("Snare", "Snare Ghost");
   }
-  if (/\bhat\b|hi[-\s]?hat|\bhh\b|\bch\b/.test(combined)) {
+
+  if (
+    hasToken("hat", "hats", "hihat", "hihats", "hh", "ch", "closedhat") ||
+    hasSubstr("hi hat", "hihat", "hat")
+  ) {
     return tryPick("Hat", "Hat Add");
   }
-  if (/\bride\b/.test(combined)) {
+
+  if (hasToken("ride", "rides") || hasSubstr("ride")) {
     return tryPick("Ride");
   }
-  if (/\bcrash\b|\bcym/.test(combined)) {
+
+  if (hasToken("crash", "crashes", "cymbal", "cymbals") || hasSubstr("crash", "cymbal")) {
     return tryPick("Crash");
   }
-  if (/\btom\b/.test(combined)) {
+
+  if (hasToken("tom", "toms") || hasSubstr("tom")) {
     return tryPick("Tom", "Tom Add");
   }
 
@@ -168,14 +357,12 @@ function getFillEventsForBar(
   const barStart = fillBarIndex * 4;
 
   if (variation === 1) {
-    // Fill 1 (ROLLING)
     if (role === "Tom Add") {
       out.push(barStart + 2.0, barStart + 2.25, barStart + 2.5, barStart + 3.5);
     } else {
       out.push(barStart + 2.5, barStart + 3.0, barStart + 3.75);
     }
   } else if (variation === 2) {
-    // Fill 2 (STANDARD): 2-bar fill (pre-bar + fill-bar)
     if (fillBarIndex > 0) {
       const prevBarStart = (fillBarIndex - 1) * 4;
       if (role === "Tom Add") {
@@ -204,7 +391,6 @@ function getFillEventsForBar(
       out.push(barStart + 1.5, barStart + 2.5, barStart + 3.25);
     }
   } else {
-    // Fill 3 (STRAIGHT)
     if (role === "Tom Add") {
       out.push(barStart + 0.0, barStart + 0.5, barStart + 2.0, barStart + 3.0);
     } else {
@@ -247,7 +433,6 @@ function buildRolePattern(
           times.push(barStart + 3.5);
         }
       } else {
-        // STRAIGHT
         times.push(barStart + 0.0);
         if (b === halfBars - 1) {
           times.push(barStart + 3.5);
@@ -279,7 +464,6 @@ function buildRolePattern(
         }
       }
     }
-    // STRAIGHT: Snare Ghost is unused
   } else if (role === "Hat") {
     if (style === "ROLLING" || style === "STANDARD") {
       for (let b = 0; b < totalBars; b++) {
@@ -287,7 +471,6 @@ function buildRolePattern(
         times.push(barStart + 0.0, barStart + 1.0, barStart + 2.0, barStart + 3.0);
       }
     }
-    // STRAIGHT: Hat is unused
   } else if (role === "Hat Add") {
     for (let b = 0; b < totalBars; b++) {
       const barStart = b * 4;
@@ -303,7 +486,6 @@ function buildRolePattern(
           barStart + 3.5,
         );
       } else {
-        // STRAIGHT
         times.push(barStart + 0.0, barStart + 2.0);
         if (fillBars.has(b)) {
           times.push(barStart + 3.0);
@@ -329,7 +511,6 @@ function buildRolePattern(
     }
   }
 
-  // Deduplicate and sort strictly ascending
   const uniqueTimes: number[] = [];
   times.sort((a, b) => a - b);
   for (const t of times) {
@@ -353,7 +534,6 @@ function buildRolePattern(
       const hitsSnare =
         scSnare && snareTimes.some((st) => Math.abs(st - startTime) <= HIT_MATCH_TOLERANCE);
 
-      // Maximum reduction wins (-5 dB beats -3 dB)
       if (hitsKick && hitsSnare) {
         gainDb = Math.min(HAT_DUCK_KICK_DB, HAT_DUCK_SNARE_DB);
       } else if (hitsKick) {
@@ -363,7 +543,6 @@ function buildRolePattern(
       }
     }
 
-    // In ROLLING & STANDARD, Ride stops cleanly at .3 of a fill bar
     let forceCutAt: number | undefined;
     if (role === "Ride" && style !== "STRAIGHT") {
       const barIdx = Math.floor(startTime / 4);
@@ -376,8 +555,19 @@ function buildRolePattern(
   });
 }
 
-function buildDialogUrl(sources: SourceTrackInfo[]): string {
+function buildDialogUrl(
+  sources: SourceTrackInfo[],
+  savedState: RememberedUiState | null,
+): string {
   const hasSources = sources.length > 0;
+  const initialStyle: StyleName = savedState?.style ?? "ROLLING";
+  const initialBars: 8 | 16 = savedState?.bars ?? 16;
+  const initialFill8: boolean = savedState ? savedState.fillBar8 : false;
+  const initialFill16: boolean = savedState ? savedState.fillBar16 : true;
+  const initialFillVar: FillVariation = savedState?.fillVariation ?? 1;
+  const initialScKick: boolean = savedState ? savedState.scKick : true;
+  const initialScSnare: boolean = savedState ? savedState.scSnare : true;
+
   const roleOptionsHtml = (selected: TrackRoleAssignment): string => {
     const allChoices: TrackRoleAssignment[] = [...ALL_ROLES, "Ignore"];
     return allChoices
@@ -395,7 +585,7 @@ function buildDialogUrl(sources: SourceTrackInfo[]): string {
           <div class="track-row">
             <div class="track-info">
               <div class="track-name" title="${escapeHtml(src.trackName)}">${escapeHtml(src.trackName)}</div>
-              <div class="clip-name" title="${escapeHtml(src.clipName)}">${escapeHtml(src.clipName || "Audio Clip")}</div>
+              <div class="clip-name" title="${escapeHtml(src.clipName || src.fileBaseName)}">${escapeHtml(src.clipName || src.fileBaseName || "Audio Clip")}</div>
             </div>
             <select class="role-select" data-track-idx="${src.index}">
               ${roleOptionsHtml(src.suggestedRole)}
@@ -764,7 +954,7 @@ function buildDialogUrl(sources: SourceTrackInfo[]): string {
         <fieldset class="group">
           <legend>Style</legend>
           <div class="pill-row" id="styleRow">
-            <button type="button" class="pill-btn active" data-style="ROLLING">ROLLING</button>
+            <button type="button" class="pill-btn" data-style="ROLLING">ROLLING</button>
             <button type="button" class="pill-btn" data-style="STANDARD">STANDARD</button>
             <button type="button" class="pill-btn" data-style="STRAIGHT">STRAIGHT</button>
           </div>
@@ -774,7 +964,7 @@ function buildDialogUrl(sources: SourceTrackInfo[]): string {
           <legend>Length</legend>
           <div class="pill-row" id="lengthRow">
             <button type="button" class="pill-btn" data-bars="8">8 bars</button>
-            <button type="button" class="pill-btn active" data-bars="16">16 bars</button>
+            <button type="button" class="pill-btn" data-bars="16">16 bars</button>
           </div>
         </fieldset>
       </div>
@@ -796,7 +986,7 @@ function buildDialogUrl(sources: SourceTrackInfo[]): string {
               </div>
               <span class="check-label">End of 8th bar</span>
             </div>
-            <div class="check-row checked" id="fill16Check" role="checkbox" aria-checked="true" tabindex="0">
+            <div class="check-row" id="fill16Check" role="checkbox" aria-checked="true" tabindex="0">
               <div class="checkbox">
                 <svg viewBox="0 0 14 14"><polyline points="2.5 7.5 5.8 10.5 11.5 3.5"></polyline></svg>
               </div>
@@ -804,7 +994,7 @@ function buildDialogUrl(sources: SourceTrackInfo[]): string {
             </div>
           </div>
           <div class="fill-var-row" id="fillVarRow">
-            <button type="button" class="pill-btn active" data-fill="1">Fill 1</button>
+            <button type="button" class="pill-btn" data-fill="1">Fill 1</button>
             <button type="button" class="pill-btn" data-fill="2">Fill 2</button>
             <button type="button" class="pill-btn" data-fill="3">Fill 3</button>
           </div>
@@ -813,13 +1003,13 @@ function buildDialogUrl(sources: SourceTrackInfo[]): string {
         <fieldset class="group">
           <legend>SC from Kick Snare</legend>
           <div class="check-list">
-            <div class="check-row checked" id="scKickCheck" role="checkbox" aria-checked="true" tabindex="0">
+            <div class="check-row" id="scKickCheck" role="checkbox" aria-checked="true" tabindex="0">
               <div class="checkbox">
                 <svg viewBox="0 0 14 14"><polyline points="2.5 7.5 5.8 10.5 11.5 3.5"></polyline></svg>
               </div>
               <span class="check-label">Kick (-5 dB)</span>
             </div>
-            <div class="check-row checked" id="scSnareCheck" role="checkbox" aria-checked="true" tabindex="0">
+            <div class="check-row" id="scSnareCheck" role="checkbox" aria-checked="true" tabindex="0">
               <div class="checkbox">
                 <svg viewBox="0 0 14 14"><polyline points="2.5 7.5 5.8 10.5 11.5 3.5"></polyline></svg>
               </div>
@@ -860,13 +1050,13 @@ function buildDialogUrl(sources: SourceTrackInfo[]): string {
     (function () {
       var hasSources = ${hasSources ? "true" : "false"};
       var state = {
-        style: "ROLLING",
-        bars: 16,
-        fillBar8: false,
-        fillBar16: true,
-        fillVariation: 1,
-        scKick: true,
-        scSnare: true
+        style: ${JSON.stringify(initialStyle)},
+        bars: ${initialBars},
+        fillBar8: ${initialFill8 ? "true" : "false"},
+        fillBar16: ${initialFill16 ? "true" : "false"},
+        fillVariation: ${initialFillVar},
+        scKick: ${initialScKick ? "true" : "false"},
+        scSnare: ${initialScSnare ? "true" : "false"}
       };
 
       var styleBtns = Array.prototype.slice.call(document.querySelectorAll("#styleRow .pill-btn"));
@@ -1332,7 +1522,6 @@ function processWavBuffer(
     }
   }
 
-  // Full-frame dual-mono scan so stereo tails are never collapsed to mono
   let collapseToMono = false;
   if (numChannels === 2 && effectiveFrames > 0) {
     collapseToMono = true;
@@ -1417,7 +1606,6 @@ async function generatePattern(
   const tempo = context.application.song.tempo;
   const batchColor = PALETTE_COLORS[Math.floor(Math.random() * PALETTE_COLORS.length)]!;
 
-  // Reference Kick and Snare timelines for Hat sidechain ducking
   const refKickTimes = buildRolePattern(
     config.style,
     config.bars,
@@ -1445,6 +1633,7 @@ async function generatePattern(
   interface TrackGenerationPlan {
     source: SourceTrackInfo;
     role: DrumRole;
+    outputTrackName: string;
     events: PatternEvent[];
     origVolume: number;
     origPanning: number;
@@ -1474,7 +1663,6 @@ async function generatePattern(
       config.scSnare,
     );
 
-    // Skip roles that have no hits in the selected style/fill configuration
     if (events.length === 0) continue;
 
     const [origVolume, origPanning, origSends] = await Promise.all([
@@ -1486,6 +1674,7 @@ async function generatePattern(
     plans.push({
       source,
       role,
+      outputTrackName: `${role}-${config.style}`,
       events,
       origVolume,
       origPanning,
@@ -1519,13 +1708,13 @@ async function generatePattern(
       let committed = false;
 
       try {
-        // Stage 1: Prepare audio variants (only when trimming/fade-out or gain reduction is needed)
+        // Stage 1: Prepare audio variants
         for (let pIdx = 0; pIdx < plans.length; pIdx++) {
           if (abortSignal.aborted) return;
 
           const plan = plans[pIdx]!;
           const progress = Math.round((pIdx / plans.length) * 45);
-          await update(`Preparing audio: ${plan.source.trackName} (${plan.role})`, progress);
+          await update(`Preparing audio: ${plan.outputTrackName}`, progress);
 
           let rawSourceWav: Buffer | null = null;
           const loadSourceWav = async (): Promise<Buffer> => {
@@ -1611,7 +1800,7 @@ async function generatePattern(
 
         if (abortSignal.aborted) return;
 
-        // Stage 2: Import unique processed WAV variants into project
+        // Stage 2: Import processed WAV variants into project
         const variantEntries = Array.from(stagedVariants.entries());
         for (let i = 0; i < variantEntries.length; i++) {
           if (abortSignal.aborted) return;
@@ -1627,7 +1816,6 @@ async function generatePattern(
 
         if (abortSignal.aborted) return;
 
-        // Resolve cache keys to real imported file paths
         for (const plan of plans) {
           for (const pl of plan.placements) {
             const imported = importedVariants.get(pl.filePath);
@@ -1637,16 +1825,21 @@ async function generatePattern(
           }
         }
 
-        // Stage 3: Create consecutive audio tracks and copy mixer properties
+        // Stage 3: Create tracks sequentially below the bottom-most selected track
+        // Note: In Live, each createAudioTrack() inserts right after the newly selected created track,
+        // so sequential creation preserves top-to-bottom order directly below the last selected track.
         await update("Creating tracks...", 70);
         const song = context.application.song;
-        const newTracks = await context.withinTransaction(() =>
-          Promise.all(plans.map(() => song.createAudioTrack())),
-        );
+        const newTracks: AudioTrack<"1.0.0">[] = [];
+        for (let i = 0; i < plans.length; i++) {
+          if (abortSignal.aborted) return;
+          const createdTrack = await song.createAudioTrack();
+          newTracks.push(createdTrack);
+        }
 
         context.withinTransaction(() => {
           for (let i = 0; i < plans.length; i++) {
-            newTracks[i]!.name = plans[i]!.source.trackName;
+            newTracks[i]!.name = plans[i]!.outputTrackName;
           }
         });
 
@@ -1674,7 +1867,10 @@ async function generatePattern(
           const plan = plans[i]!;
           const targetTrack = newTracks[i]!;
           const progress = 72 + Math.round((i / plans.length) * 26);
-          await update(`Building ${plan.role} (${plan.placements.length} clips)...`, progress);
+          await update(
+            `Building ${plan.outputTrackName} (${plan.placements.length} clips)...`,
+            progress,
+          );
 
           const createdClips = await context.withinTransaction(() =>
             Promise.all(
@@ -1732,38 +1928,77 @@ export function activate(activation: ActivationContext): void {
   const context = initialize(activation, "1.0.0");
 
   context.commands.registerCommand("dnbmaker.openDialog", (arg: unknown) => {
-    const selection = arg as ArrangementSelection;
-    const selectedTracks = selection.selected_lanes
-      .map((handle) => context.getObjectFromHandle(handle, DataModelObject))
-      .filter((obj): obj is AudioTrack<"1.0.0"> => obj instanceof AudioTrack);
-
-    const usedRoles = new Set<DrumRole>();
-    const sources: SourceTrackInfo[] = [];
-
-    for (const track of selectedTracks) {
-      const activeAudioClips = track.arrangementClips
-        .filter((c): c is AudioClip<"1.0.0"> => c instanceof AudioClip && !c.muted && c.duration > EPS)
-        .sort((a, b) => a.startTime - b.startTime);
-
-      const leftmost = activeAudioClips[0];
-      if (!leftmost) continue;
-
-      const suggestedRole = detectRoleFromText(track.name, leftmost.name, usedRoles);
-      sources.push({
-        index: sources.length,
-        track,
-        clip: leftmost,
-        trackName: track.name,
-        clipName: leftmost.name,
-        suggestedRole,
-      });
-    }
-
     void (async () => {
+      const selection = arg as ArrangementSelection;
+      const selectedTrackSet = new Set<AudioTrack<"1.0.0">>();
+      for (const handle of selection.selected_lanes) {
+        const obj = context.getObjectFromHandle(handle, DataModelObject);
+        if (obj instanceof AudioTrack) {
+          selectedTrackSet.add(obj);
+        }
+      }
+
+      // Preserve exact top-to-bottom arrangement order from song.tracks
+      const orderedSelectedTracks = context.application.song.tracks.filter(
+        (t): t is AudioTrack<"1.0.0"> =>
+          t instanceof AudioTrack && selectedTrackSet.has(t),
+      );
+
+      const savedState = await loadRememberedState(context);
+      const usedRoles = new Set<DrumRole>();
+      const sources: SourceTrackInfo[] = [];
+
+      for (const track of orderedSelectedTracks) {
+        const activeAudioClips = track.arrangementClips
+          .filter(
+            (c): c is AudioClip<"1.0.0"> =>
+              c instanceof AudioClip && !c.muted && c.duration > EPS,
+          )
+          .sort((a, b) => a.startTime - b.startTime);
+
+        const leftmost = activeAudioClips[0];
+        if (!leftmost) continue;
+
+        const filePath = leftmost.filePath ?? "";
+        const fileBaseName = filePath ? path.basename(filePath, path.extname(filePath)) : "";
+        const rememberedRole = lookupRememberedRole(
+          savedState,
+          track.name,
+          leftmost.name,
+          filePath,
+        );
+
+        let suggestedRole: TrackRoleAssignment;
+        if (rememberedRole) {
+          suggestedRole = rememberedRole;
+          if (rememberedRole !== "Ignore") {
+            usedRoles.add(rememberedRole);
+          }
+        } else {
+          suggestedRole = detectRoleFromText(
+            track.name,
+            leftmost.name,
+            fileBaseName,
+            usedRoles,
+          );
+        }
+
+        sources.push({
+          index: sources.length,
+          track,
+          clip: leftmost,
+          trackName: track.name,
+          clipName: leftmost.name,
+          fileBaseName,
+          filePath,
+          suggestedRole,
+        });
+      }
+
       let result: string;
       try {
         result = await context.ui.showModalDialog(
-          buildDialogUrl(sources),
+          buildDialogUrl(sources, savedState),
           DIALOG_WIDTH,
           DIALOG_HEIGHT,
         );
@@ -1776,6 +2011,7 @@ export function activate(activation: ActivationContext): void {
       const config = parseDialogConfig(result, sources.length);
       if (!config) return;
 
+      await saveRememberedState(context, sources, config);
       await generatePattern(context, sources, config);
     })().catch((e) => {
       console.error("dnbmaker error:", e);
