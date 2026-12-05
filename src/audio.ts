@@ -147,7 +147,9 @@ export function processWavBuffer(
       dataSize = Math.min(chunkSize, buffer.length - chunkDataStart);
     }
 
-    offset = chunkDataStart + chunkSize + (chunkSize % 2);
+    const nextOffset = chunkDataStart + chunkSize + (chunkSize % 2);
+    if (nextOffset <= offset) break;
+    offset = nextOffset;
   }
 
   if (dataOffset === -1 || sampleRate <= 0 || numChannels <= 0 || blockAlign <= 0) {
@@ -163,7 +165,13 @@ export function processWavBuffer(
   }
 
   const bytesPerSample = bitsPerSample / 8;
-  const totalFrames = Math.floor(dataSize / blockAlign);
+  const minBlockAlign = numChannels * bytesPerSample;
+  if (blockAlign < minBlockAlign) {
+    throw new Error("Malformed WAV header (invalid blockAlign).");
+  }
+
+  const availableBytes = Math.max(0, Math.min(dataSize, buffer.length - dataOffset));
+  const totalFrames = Math.floor(availableBytes / blockAlign);
 
   let effectiveFrames = totalFrames;
   if (options.targetDurationSec !== undefined && options.targetDurationSec > 0) {
@@ -196,11 +204,11 @@ export function processWavBuffer(
   const outBlockAlign = outChannels * bytesPerSample;
   const pcmOut = Buffer.alloc(effectiveFrames * outBlockAlign);
 
-  if (collapseToMono) {
+  if (collapseToMono || blockAlign !== minBlockAlign) {
     for (let f = 0; f < effectiveFrames; f++) {
       const srcPos = dataOffset + f * blockAlign;
       const dstPos = f * outBlockAlign;
-      buffer.copy(pcmOut, dstPos, srcPos, srcPos + bytesPerSample);
+      buffer.copy(pcmOut, dstPos, srcPos, srcPos + outBlockAlign);
     }
   } else {
     buffer.copy(pcmOut, 0, dataOffset, dataOffset + effectiveFrames * blockAlign);
