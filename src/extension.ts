@@ -43,20 +43,14 @@ async function cleanTrackTemplate(
   track: AudioTrack<"1.0.0">,
 ): Promise<void> {
   const devices = [...track.devices];
-  for (const dev of devices) {
-    await track.deleteDevice(dev);
-  }
-
   const arrangementClips = [...track.arrangementClips];
-  for (const clip of arrangementClips) {
-    await track.deleteClip(clip);
-  }
+  const filledSlots = track.clipSlots.filter((slot) => slot.clip !== null);
 
-  for (const slot of track.clipSlots) {
-    if (slot.clip) {
-      await slot.deleteClip();
-    }
-  }
+  await Promise.all([
+    ...devices.map((dev) => track.deleteDevice(dev)),
+    ...arrangementClips.map((clip) => track.deleteClip(clip)),
+    ...filledSlots.map((slot) => slot.deleteClip()),
+  ]);
 
   context.withinTransaction(() => {
     track.mute = false;
@@ -116,6 +110,7 @@ async function generatePattern(
     origPanning: number;
     origSends: number[];
     origDuration: number;
+    origStartMarker: number;
     origFilePath: string;
     origWarping: boolean;
     origWarpMode: WarpMode;
@@ -159,6 +154,7 @@ async function generatePattern(
       origPanning,
       origSends,
       origDuration: source.clip.duration,
+      origStartMarker: source.clip.startMarker,
       origFilePath: source.clip.filePath,
       origWarping: source.clip.warping,
       origWarpMode: source.clip.warpMode,
@@ -182,6 +178,7 @@ async function generatePattern(
     async (update, abortSignal) => {
       const tempFilesToClean: string[] = [];
       const importedFilesToClean: string[] = [];
+      const createdTracks: AudioTrack<"1.0.0">[] = [];
       const stagedVariants = new Map<string, string>();
       const importedVariants = new Map<string, string>();
       let committed = false;
@@ -195,19 +192,32 @@ async function generatePattern(
           const progress = Math.round((pIdx / plans.length) * 45);
           await update(`Preparing audio: ${plan.outputTrackName}`, progress);
 
+          const hasAnyProcessedEvent = plan.events.some((ev, eIdx) => {
+            const nextStart =
+              eIdx + 1 < plan.events.length ? plan.events[eIdx + 1]!.startTime : totalBeats;
+            const limitEnd =
+              ev.forceCutAt !== undefined ? Math.min(nextStart, ev.forceCutAt) : nextStart;
+            const maxAllowedBeats = Math.max(0.0625, limitEnd - ev.startTime);
+            return plan.origDuration > maxAllowedBeats + EPS || Math.abs(ev.gainDb) > EPS;
+          });
+
+          const isRawWav = plan.origFilePath.toLowerCase().endsWith(".wav");
+          const hasTrimmedStart = plan.origStartMarker > EPS;
+
+          // Keep every hit on a track on the exact same audio pipeline:
+          // - Preserve Pitch ON -> render pre-FX once (Warp OFF)
+          // - Trimmed startMarker > 0 -> render pre-FX once so hits stay on-grid (Warp OFF)
+          // - Non-WAV source with ducking/trimming -> render pre-FX once so pitch never jumps (Warp OFF)
+          const usePreFxRender =
+            config.preservePitch || hasTrimmedStart || (!isRawWav && hasAnyProcessedEvent);
+
           let rawSourceWav: Buffer | null = null;
           const loadSourceWav = async (): Promise<Buffer> => {
             if (rawSourceWav) return rawSourceWav;
 
-            // When Preserve Pitch is OFF, read raw WAV directly from disk so ducked/trimmed clips
-            // stay 100% pitch-consistent with untouched clips. Fallback to renderPreFxAudio for non-WAV files.
-            if (!config.preservePitch && plan.origFilePath.toLowerCase().endsWith(".wav")) {
-              try {
-                rawSourceWav = await fs.readFile(plan.origFilePath);
-                return rawSourceWav;
-              } catch {
-                // Fallback to renderPreFxAudio below if direct file read fails
-              }
+            if (!usePreFxRender && isRawWav) {
+              rawSourceWav = await fs.readFile(plan.origFilePath);
+              return rawSourceWav;
             }
 
             const renderedPath = await context.resources.renderPreFxAudio(
@@ -227,7 +237,7 @@ async function generatePattern(
             return rawSourceWav;
           };
 
-          const clipIsWarped = config.preservePitch ? false : plan.origWarping;
+          const clipIsWarped = usePreFxRender ? false : plan.origWarping;
 
           for (let eIdx = 0; eIdx < plan.events.length; eIdx++) {
             if (abortSignal.aborted) return;
@@ -235,12 +245,13 @@ async function generatePattern(
             const ev = plan.events[eIdx]!;
             const nextStart =
               eIdx + 1 < plan.events.length ? plan.events[eIdx + 1]!.startTime : totalBeats;
-            const limitEnd = ev.forceCutAt !== undefined ? Math.min(nextStart, ev.forceCutAt) : nextStart;
+            const limitEnd =
+              ev.forceCutAt !== undefined ? Math.min(nextStart, ev.forceCutAt) : nextStart;
             const maxAllowedBeats = Math.max(0.0625, limitEnd - ev.startTime);
 
             const isTrimmed = plan.origDuration > maxAllowedBeats + EPS;
             const finalDuration = isTrimmed ? maxAllowedBeats : plan.origDuration;
-            const needsProcessing = config.preservePitch || isTrimmed || Math.abs(ev.gainDb) > EPS;
+            const needsProcessing = usePreFxRender || isTrimmed || Math.abs(ev.gainDb) > EPS;
 
             if (!needsProcessing) {
               plan.placements.push({
@@ -256,7 +267,7 @@ async function generatePattern(
 
             const trimKey = isTrimmed ? finalDuration.toFixed(4) : "full";
             const gainKey = ev.gainDb.toFixed(1);
-            const cacheKey = `${pIdx}|${trimKey}|${gainKey}|${isTrimmed ? "f3" : "nf"}|${config.preservePitch ? "pp" : "np"}`;
+            const cacheKey = `${pIdx}|${trimKey}|${gainKey}|${isTrimmed ? "f3" : "nf"}|${usePreFxRender ? "rfx" : "raw"}`;
 
             if (!stagedVariants.has(cacheKey)) {
               const wavBuf = await loadSourceWav();
@@ -320,35 +331,36 @@ async function generatePattern(
         // Stage 3: Duplicate anchorTrack (bottom-most selected track) and chain-duplicate below it
         await update("Creating tracks...", 68);
         const song = context.application.song;
-        const newTracks: AudioTrack<"1.0.0">[] = [];
 
         const firstDup = await song.duplicateTrack(anchorTrack);
         if (!(firstDup instanceof AudioTrack)) {
           throw new Error("Failed to create audio track below selection.");
         }
+        createdTracks.push(firstDup);
         await cleanTrackTemplate(context, firstDup);
-        newTracks.push(firstDup);
 
         for (let i = 1; i < plans.length; i++) {
           if (abortSignal.aborted) return;
-          const prevTrack = newTracks[i - 1]!;
+          const prevTrack = createdTracks[i - 1]!;
           const nextDup = await song.duplicateTrack(prevTrack);
           if (!(nextDup instanceof AudioTrack)) {
             throw new Error("Failed to duplicate audio track.");
           }
-          newTracks.push(nextDup);
+          createdTracks.push(nextDup);
         }
+
+        if (abortSignal.aborted) return;
 
         context.withinTransaction(() => {
           for (let i = 0; i < plans.length; i++) {
-            newTracks[i]!.name = plans[i]!.outputTrackName;
+            createdTracks[i]!.name = plans[i]!.outputTrackName;
           }
         });
 
         await context.withinTransaction(() =>
           Promise.all(
             plans.flatMap((plan, i) => {
-              const targetTrack = newTracks[i]!;
+              const targetTrack = createdTracks[i]!;
               const ops: Promise<void>[] = [
                 targetTrack.mixer.volume.setValue(plan.origVolume),
                 targetTrack.mixer.panning.setValue(plan.origPanning),
@@ -367,7 +379,7 @@ async function generatePattern(
           if (abortSignal.aborted) return;
 
           const plan = plans[i]!;
-          const targetTrack = newTracks[i]!;
+          const targetTrack = createdTracks[i]!;
           const progress = 72 + Math.round((i / plans.length) * 26);
           await update(
             `Building ${plan.outputTrackName} (${plan.placements.length} clips)...`,
@@ -406,6 +418,11 @@ async function generatePattern(
         fatalError = e instanceof Error ? e.message : String(e);
         console.error("dnbmaker error:", e);
       } finally {
+        if (!committed && createdTracks.length > 0) {
+          for (const track of createdTracks) {
+            await context.application.song.deleteTrack(track).catch(() => undefined);
+          }
+        }
         await Promise.all(
           tempFilesToClean.map((filePath) => fs.unlink(filePath).catch(() => undefined)),
         );
