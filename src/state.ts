@@ -7,9 +7,11 @@ import {
   ROLE_DONT_USE,
   type DialogConfig,
   type DrumRole,
+  type FillVariation,
   type RememberedAssignmentEntry,
   type RememberedUiState,
   type SourceTrackInfo,
+  type StyleName,
   type TrackRoleAssignment,
 } from "./types";
 
@@ -23,6 +25,53 @@ export function normalizeRoleValue(val: unknown): TrackRoleAssignment {
     return val as DrumRole;
   }
   return ROLE_DONT_USE;
+}
+
+function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.updatedAt !== "number" || now - obj.updatedAt > ASSIGNMENT_MEMORY_TTL_MS) {
+    return null;
+  }
+
+  const style: StyleName =
+    obj.style === "STANDARD" || obj.style === "STRAIGHT" ? obj.style : "ROLLING";
+  const bars: 8 | 16 = obj.bars === 8 ? 8 : 16;
+  const fillVariation: FillVariation =
+    obj.fillVariation === 2 || obj.fillVariation === 3 ? obj.fillVariation : 1;
+
+  const byKey: Record<string, RememberedAssignmentEntry> = {};
+  if (obj.byKey && typeof obj.byKey === "object") {
+    for (const [k, v] of Object.entries(obj.byKey as Record<string, unknown>)) {
+      if (v && typeof v === "object") {
+        const entry = v as Record<string, unknown>;
+        if (
+          typeof entry.updatedAt === "number" &&
+          now - entry.updatedAt <= ASSIGNMENT_MEMORY_TTL_MS
+        ) {
+          byKey[k] = {
+            role: normalizeRoleValue(entry.role),
+            updatedAt: entry.updatedAt,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    updatedAt: obj.updatedAt,
+    style,
+    bars,
+    fillBar8: Boolean(obj.fillBar8),
+    fillBar16: bars === 16 && Boolean(obj.fillBar16),
+    fillVariation,
+    scToHat: obj.scToHat === undefined ? true : Boolean(obj.scToHat),
+    scToHatAdd: Boolean(obj.scToHatAdd),
+    scFromKick: obj.scFromKick === undefined ? true : Boolean(obj.scFromKick),
+    scFromSnare: obj.scFromSnare === undefined ? true : Boolean(obj.scFromSnare),
+    preservePitch: Boolean(obj.preservePitch),
+    byKey,
+  };
 }
 
 function getSourceKeys(trackName: string, clipName: string, filePath: string): string[] {
@@ -55,15 +104,10 @@ export async function loadRememberedState(
 
   try {
     const raw = await fs.readFile(statePath, "utf8");
-    const parsed = JSON.parse(raw) as RememberedUiState;
-    if (!parsed || typeof parsed !== "object" || typeof parsed.updatedAt !== "number") {
-      return null;
-    }
-    if (now - parsed.updatedAt > ASSIGNMENT_MEMORY_TTL_MS) {
-      return null;
-    }
-    inMemoryState = parsed;
-    return parsed;
+    const validated = sanitizeLoadedState(JSON.parse(raw), now);
+    if (!validated) return null;
+    inMemoryState = validated;
+    return validated;
   } catch {
     return null;
   }
@@ -172,10 +216,10 @@ export function detectRoleFromText(
 
   const hasToken = (...candidates: string[]): boolean =>
     candidates.some((c) => tokenSet.has(c));
-  const hasSubstr = (...candidates: string[]): boolean =>
-    candidates.some((c) => normalized.includes(c));
+  const hasPhrase = (...phrases: string[]): boolean =>
+    phrases.some((p) => ` ${normalized} `.includes(` ${p} `));
 
-  const tryPick = (primary: DrumRole, secondary?: DrumRole): DrumRole => {
+  const tryPick = (primary: DrumRole, secondary?: DrumRole): TrackRoleAssignment => {
     if (!usedRoles.has(primary)) {
       usedRoles.add(primary);
       return primary;
@@ -184,60 +228,62 @@ export function detectRoleFromText(
       usedRoles.add(secondary);
       return secondary;
     }
-    return primary;
+    return ROLE_DONT_USE;
   };
 
-  if (hasToken("ghost", "ghosts") || hasSubstr("snare ghost", "ghost snare")) {
+  // Specific compound roles first
+  if (hasToken("ghost", "ghosts") || hasPhrase("snare ghost", "ghost snare")) {
     return tryPick("Snare Ghost");
   }
 
   if (
-    hasSubstr("hat add", "hihat add", "hi hat add", "open hat", "open hihat", "open hi hat") ||
-    (hasToken("hat", "hats", "hihat", "hh") && hasToken("add", "open", "oh", "2")) ||
+    hasPhrase("hat add", "hihat add", "hi hat add", "open hat", "open hihat", "open hi hat") ||
+    (hasToken("hat", "hats", "hihat", "hihats", "hh") && hasToken("add", "open", "oh", "2")) ||
     hasToken("openhat", "oh")
   ) {
     return tryPick("Hat Add");
   }
 
   if (
-    hasSubstr("tom add", "perc", "fill") ||
-    (hasToken("tom", "toms") && hasToken("add", "2", "low", "high", "hi")) ||
-    hasToken("percussion", "bongo", "conga", "rim", "rimshot")
+    hasPhrase("tom add") ||
+    (hasToken("tom", "toms") && hasToken("add", "2", "low", "high", "hi"))
   ) {
     return tryPick("Tom Add", "Tom");
   }
 
+  // Primary core drum roles (checked before generic perc/fill)
   if (
     hasToken("kick", "kicks", "kik", "bd", "kickdrum", "bassdrum") ||
-    hasSubstr("bass drum", "kick")
+    hasPhrase("bass drum")
   ) {
     return tryPick("Kick");
   }
 
-  if (
-    hasToken("snare", "snares", "snr", "sd", "clap", "claps") ||
-    hasSubstr("snare")
-  ) {
+  if (hasToken("snare", "snares", "snr", "sd", "clap", "claps")) {
     return tryPick("Snare", "Snare Ghost");
   }
 
   if (
     hasToken("hat", "hats", "hihat", "hihats", "hh", "ch", "closedhat") ||
-    hasSubstr("hi hat", "hihat", "hat")
+    hasPhrase("hi hat", "closed hat")
   ) {
     return tryPick("Hat", "Hat Add");
   }
 
-  if (hasToken("ride", "rides") || hasSubstr("ride")) {
+  if (hasToken("ride", "rides")) {
     return tryPick("Ride");
   }
 
-  if (hasToken("crash", "crashes", "cymbal", "cymbals") || hasSubstr("crash", "cymbal")) {
+  if (hasToken("crash", "crashes", "cymbal", "cymbals")) {
     return tryPick("Crash");
   }
 
-  if (hasToken("tom", "toms") || hasSubstr("tom")) {
+  if (hasToken("tom", "toms")) {
     return tryPick("Tom", "Tom Add");
+  }
+
+  if (hasToken("perc", "percussion", "fill", "bongo", "conga", "rim", "rimshot")) {
+    return tryPick("Tom Add", "Tom");
   }
 
   return ROLE_DONT_USE;
