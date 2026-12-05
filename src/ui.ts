@@ -78,7 +78,7 @@ export function buildDialogUrl(
           <div class="track-row">
             <div class="track-info">
               <div class="track-name" title="${escapeHtml(src.trackName)}">${escapeHtml(src.trackName)}</div>
-              <div class="clip-name" title="${escapeHtml(src.clipName \vert{}\vert{} src.fileBaseName)}">${escapeHtml(src.clipName || src.fileBaseName || "Audio Clip")}</div>
+              <div class="clip-name" title="${escapeHtml(src.clipName || src.fileBaseName)}">${escapeHtml(src.clipName || src.fileBaseName || "Audio Clip")}</div>
             </div>
             <select class="role-select" data-track-idx="${src.index}">
               ${roleOptionsHtml(src.suggestedRole)}
@@ -645,4 +645,323 @@ export function buildDialogUrl(
         fillVariation: ${initialFillVar},
         scToHat: ${initialScToHat ? "true" : "false"},
         scToHatAdd: ${initialScToHatAdd ? "true" : "false"},
-        scFromKick:
+        scFromKick: ${initialScFromKick ? "true" : "false"},
+        scFromSnare: ${initialScFromSnare ? "true" : "false"}
+      };
+
+      var styleBtns = Array.prototype.slice.call(document.querySelectorAll("#styleRow .pill-btn"));
+      var lengthBtns = Array.prototype.slice.call(document.querySelectorAll("#lengthRow .pill-btn"));
+      var fillVarBtns = Array.prototype.slice.call(document.querySelectorAll("#fillVarRow .pill-btn"));
+      var roleSelects = Array.prototype.slice.call(document.querySelectorAll(".role-select"));
+
+      var fill8El = document.getElementById("fill8Check");
+      var fill16El = document.getElementById("fill16Check");
+      var scToHatEl = document.getElementById("scToHatCheck");
+      var scToHatAddEl = document.getElementById("scToHatAddCheck");
+      var scFromKickEl = document.getElementById("scFromKickCheck");
+      var scFromSnareEl = document.getElementById("scFromSnareCheck");
+      var generateBtn = document.getElementById("generateBtn");
+
+      function setCheckUi(el, checked, disabled) {
+        el.classList.toggle("checked", Boolean(checked));
+        el.classList.toggle("disabled", Boolean(disabled));
+        el.setAttribute("aria-checked", checked ? "true" : "false");
+      }
+
+      function syncUi() {
+        styleBtns.forEach(function (btn) {
+          btn.classList.toggle("active", btn.getAttribute("data-style") === state.style);
+        });
+        lengthBtns.forEach(function (btn) {
+          btn.classList.toggle("active", Number(btn.getAttribute("data-bars")) === state.bars);
+        });
+        fillVarBtns.forEach(function (btn) {
+          btn.classList.toggle("active", Number(btn.getAttribute("data-fill")) === state.fillVariation);
+        });
+
+        var disable16 = state.bars === 8;
+        setCheckUi(fill8El, state.fillBar8, false);
+        setCheckUi(fill16El, !disable16 && state.fillBar16, disable16);
+        setCheckUi(scToHatEl, state.scToHat, false);
+        setCheckUi(scToHatAddEl, state.scToHatAdd, false);
+        setCheckUi(scFromKickEl, state.scFromKick, false);
+        setCheckUi(scFromSnareEl, state.scFromSnare, false);
+
+        var anyAssigned = roleSelects.some(function (sel) {
+          return sel.value !== DONT_USE_VALUE;
+        });
+        generateBtn.disabled = !(hasSources && anyAssigned);
+      }
+
+      function sendResult(resultString) {
+        var msg = { method: "close_and_send", params: [String(resultString)] };
+        if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
+          window.chrome.webview.postMessage(msg);
+        } else if (
+          window.webkit &&
+          window.webkit.messageHandlers &&
+          window.webkit.messageHandlers.live &&
+          typeof window.webkit.messageHandlers.live.postMessage === "function"
+        ) {
+          window.webkit.messageHandlers.live.postMessage(msg);
+        }
+      }
+
+      function submitGenerate() {
+        if (generateBtn.disabled) return;
+        var assignments = roleSelects.map(function (sel) {
+          return sel.value;
+        });
+        sendResult(
+          JSON.stringify({
+            style: state.style,
+            bars: state.bars,
+            fillBar8: state.fillBar8,
+            fillBar16: state.bars === 16 && state.fillBar16,
+            fillVariation: state.fillVariation,
+            scToHat: state.scToHat,
+            scToHatAdd: state.scToHatAdd,
+            scFromKick: state.scFromKick,
+            scFromSnare: state.scFromSnare,
+            assignments: assignments
+          })
+        );
+      }
+
+      styleBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.style = btn.getAttribute("data-style");
+          if (state.style === "ROLLING") state.fillVariation = 1;
+          else if (state.style === "STANDARD") state.fillVariation = 2;
+          else if (state.style === "STRAIGHT") state.fillVariation = 3;
+          syncUi();
+        });
+      });
+
+      lengthBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var nextBars = Number(btn.getAttribute("data-bars"));
+          if (nextBars !== state.bars) {
+            state.bars = nextBars;
+            if (nextBars === 8) {
+              state.fillBar8 = true;
+            } else {
+              state.fillBar8 = false;
+              state.fillBar16 = true;
+            }
+          }
+          syncUi();
+        });
+      });
+
+      fillVarBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.fillVariation = Number(btn.getAttribute("data-fill"));
+          syncUi();
+        });
+      });
+
+      function bindToggle(el, getter, setter, isDisabledFn) {
+        function toggle() {
+          if (isDisabledFn && isDisabledFn()) return;
+          setter(!getter());
+          syncUi();
+        }
+        el.addEventListener("click", toggle);
+        el.addEventListener("keydown", function (e) {
+          if (e.key === " " || e.key === "Spacebar") {
+            e.preventDefault();
+            toggle();
+          }
+        });
+      }
+
+      bindToggle(
+        fill8El,
+        function () { return state.fillBar8; },
+        function (v) { state.fillBar8 = v; },
+      );
+      bindToggle(
+        fill16El,
+        function () { return state.fillBar16; },
+        function (v) { state.fillBar16 = v; },
+        function () { return state.bars === 8; },
+      );
+      bindToggle(
+        scToHatEl,
+        function () { return state.scToHat; },
+        function (v) { state.scToHat = v; },
+      );
+      bindToggle(
+        scToHatAddEl,
+        function () { return state.scToHatAdd; },
+        function (v) { state.scToHatAdd = v; },
+      );
+      bindToggle(
+        scFromKickEl,
+        function () { return state.scFromKick; },
+        function (v) { state.scFromKick = v; },
+      );
+      bindToggle(
+        scFromSnareEl,
+        function () { return state.scFromSnare; },
+        function (v) { state.scFromSnare = v; },
+      );
+
+      roleSelects.forEach(function (sel) {
+        sel.addEventListener("change", syncUi);
+      });
+
+      generateBtn.addEventListener("click", submitGenerate);
+      document.getElementById("cancelBtn").addEventListener("click", function () {
+        sendResult("cancel");
+      });
+
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          sendResult("cancel");
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          submitGenerate();
+        }
+      });
+
+      syncUi();
+    })();
+  </script>
+</body>
+</html>`;
+
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+function buildErrorDialogUrl(message: string): string {
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>D&amp;B Pattern Generator — Error</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background-color: #2b060c;
+    background-image:
+      radial-gradient(ellipse 98% 48% at 22% 28%, rgba(255, 138, 36, 0.8) 0%, rgba(220, 42, 18, 0.5) 45%, rgba(150, 10, 20, 0) 78%),
+      linear-gradient(156deg, #9a0e14 0%, #5e0812 58%, #24050a 100%);
+    color: #fff3eb;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 13px;
+    position: relative;
+  }
+  .grain-layer {
+    position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    opacity: 0.72; mix-blend-mode: overlay; background-repeat: repeat;
+  }
+  .app { position: relative; z-index: 1; display: flex; flex-direction: column; height: 100%; }
+  .topbar {
+    height: 34px; background: rgba(18, 6, 9, 0.76); border-bottom: 1px solid rgba(255, 188, 138, 0.24);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .topbar-title { font-size: 14px; font-weight: 700; color: #ffb38a; }
+  .content {
+    flex: 1; padding: 14px 16px; display: flex; flex-direction: column;
+    justify-content: space-between; gap: 12px;
+  }
+  .error-box {
+    border: 1px solid rgba(255, 152, 92, 0.5); border-radius: 7px; background: rgba(20, 5, 8, 0.78);
+    padding: 10px 13px; font-size: 12.4px; line-height: 1.44;
+    color: #fff1e8; text-align: center; overflow-wrap: anywhere;
+  }
+  .actions { display: flex; justify-content: center; }
+  .btn {
+    width: 112px; height: 30px; border-radius: 5px;
+    border: 1px solid #ffbe82; background: linear-gradient(135deg, #ff7c29, #d61f24);
+    color: #ffffff; font-size: 12.2px; font-weight: 700; cursor: pointer;
+  }
+  .btn:hover { background: linear-gradient(135deg, #ff903d, #e82c2c); border-color: #ffd7ae; }
+</style>
+</head>
+<body>
+  <div class="grain-layer" id="grainLayer"></div>
+  <div class="app">
+    <div class="topbar"><div class="topbar-title">D&amp;B Pattern Generator — Error</div></div>
+    <div class="content">
+      <div class="error-box">${escapeHtml(message)}</div>
+      <div class="actions"><button type="button" class="btn" id="okBtn">OK</button></div>
+    </div>
+  </div>
+  <script>
+    ${GRAIN_SCRIPT}
+    (function () {
+      function closeDialog() {
+        var msg = { method: "close_and_send", params: ["ok"] };
+        if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
+          window.chrome.webview.postMessage(msg);
+        } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.live) {
+          window.webkit.messageHandlers.live.postMessage(msg);
+        }
+      }
+      document.getElementById("okBtn").addEventListener("click", closeDialog);
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); closeDialog(); }
+      });
+    })();
+  </script>
+</body>
+</html>`;
+
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+export async function showErrorDialog(
+  context: ExtensionContext<"1.0.0">,
+  message: string,
+): Promise<void> {
+  try {
+    await context.ui.showModalDialog(
+      buildErrorDialogUrl(message),
+      ERROR_DIALOG_WIDTH,
+      ERROR_DIALOG_HEIGHT,
+    );
+  } catch {
+    // Ignore if dialog was dismissed
+  }
+}
+
+export function parseDialogConfig(raw: string, expectedTrackCount: number): DialogConfig | null {
+  if (!raw || raw === "cancel") return null;
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<DialogConfig>;
+    if (!parsed || typeof parsed !== "object") return null;
+
+    const style: StyleName =
+      parsed.style === "STANDARD" || parsed.style === "STRAIGHT" ? parsed.style : "ROLLING";
+    const bars: 8 | 16 = parsed.bars === 8 ? 8 : 16;
+    const fillVariation: FillVariation =
+      parsed.fillVariation === 2 || parsed.fillVariation === 3 ? parsed.fillVariation : 1;
+
+    const rawAssignments = Array.isArray(parsed.assignments) ? parsed.assignments : [];
+    const assignments: TrackRoleAssignment[] = [];
+    for (let i = 0; i < expectedTrackCount; i++) {
+      assignments.push(normalizeRoleValue(rawAssignments[i]));
+    }
+
+    return {
+      style,
+      bars,
+      fillBar8: Boolean(parsed.fillBar8),
+      fillBar16: bars === 16 && Boolean(parsed.fillBar16),
+      fillVariation,
+      scToHat: Boolean(parsed.scToHat),
+      scToHatAdd: Boolean(parsed.scToHatAdd),
+      scFromKick: Boolean(parsed.scFromKick),
+      scFromSnare: Boolean(parsed.scFromSnare),
+      assignments,
+    };
+  } catch {
+    return null;
+  }
+}
