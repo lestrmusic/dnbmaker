@@ -1,8 +1,8 @@
 {
+  "id": "com.lestrmusic.dnbmaker",
   "name": "dnbmaker",
-  "author": "LESTR",
-  "entry": "dist/extension.js",
   "version": "1.0.0",
-  "minimumApiVersion": "1.0.0"
+  "author": "lestrmusic",
+  "description": "Drum & Bass audio pattern generator",
   "main": "dist/extension.js"
 }
