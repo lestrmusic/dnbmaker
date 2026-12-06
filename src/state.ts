@@ -95,7 +95,6 @@ function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | nul
   }
 
   const style = normalizeStyleValue(obj.style);
-  const bars: 8 | 16 = obj.bars === 8 ? 8 : 16;
   const fillVariation = normalizeFillVariation(obj.fillVariation);
 
   const byKey: Record<string, RememberedAssignmentEntry> = {};
@@ -119,9 +118,6 @@ function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | nul
   return {
     updatedAt: obj.updatedAt,
     style,
-    bars,
-    fillBar8: Boolean(obj.fillBar8),
-    fillBar16: bars === 16 && Boolean(obj.fillBar16),
     fillVariation,
     scToHat: obj.scToHat === undefined ? true : Boolean(obj.scToHat),
     scToHatAdd: Boolean(obj.scToHatAdd),
@@ -210,9 +206,6 @@ export async function saveRememberedState(
   const nextState: RememberedUiState = {
     updatedAt: now,
     style: config.style,
-    bars: config.bars,
-    fillBar8: config.fillBar8,
-    fillBar16: config.fillBar16,
     fillVariation: config.fillVariation,
     scToHat: config.scToHat,
     scToHatAdd: config.scToHatAdd,
