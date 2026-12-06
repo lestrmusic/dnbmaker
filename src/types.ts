@@ -1,13 +1,13 @@
 import type { AudioClip, AudioTrack } from "@ableton-extensions/sdk";
 
 export const EPS = 1e-6;
-export const HIT_MATCH_TOLERANCE = 0.015;
 export const DUAL_MONO_TOLERANCE = 1e-4;
 export const FADE_OUT_MS = 3;
 export const SNARE_GHOST_GAIN_DB = -9;
 export const HAT_DUCK_KICK_DB = -5;
 export const HAT_DUCK_SNARE_DB = -3;
 export const ASSIGNMENT_MEMORY_TTL_MS = 60 * 60 * 1000;
+export const MAX_REMEMBERED_KEYS = 200;
 export const BACKUP_CLIP_PREFIX = "[BAK] ";
 
 export const TOTAL_BARS = 16 as const;
@@ -65,6 +65,15 @@ export type TrackRoleAssignment = DrumRole | typeof ROLE_DONT_USE;
 export type StyleName = (typeof ALL_STYLES)[number];
 export type FillVariation = (typeof ALL_FILL_VARIATIONS)[number];
 
+export interface DecodedAudio {
+  sampleRate: number;
+  numChannels: number;
+  frames: number;
+  durationSec: number;
+  peakAmplitude: number;
+  samples: Float32Array;
+}
+
 export interface SourceTrackInfo {
   index: number;
   track: AudioTrack<"1.0.0">;
@@ -74,6 +83,7 @@ export interface SourceTrackInfo {
   baseClipName: string;
   fileBaseName: string;
   filePath: string;
+  sourceBarLabel: string;
   isFromBackup: boolean;
   suggestedRole: TrackRoleAssignment;
 }
