@@ -24,7 +24,6 @@ import {
   DIALOG_HEIGHT,
   DIALOG_WIDTH,
   EPS,
-  FILL_BAR_INDEX,
   PALETTE_COLORS,
   ROLE_DONT_USE,
   TOTAL_BARS,
@@ -45,6 +44,10 @@ function sanitizeFileName(name: string): string {
   return cleaned.length > 0 ? cleaned.slice(0, 50) : "sample";
 }
 
+function isGeneratedClipFile(filePath: string): boolean {
+  return Boolean(filePath && path.basename(filePath).toLowerCase().includes("_dnb_"));
+}
+
 function formatSourceBarLabel(clip: AudioClip<"1.0.0">): string {
   const barNum = Math.floor(Math.max(0, clip.startTime) / 4) + 1;
   if (clip.name.startsWith(BACKUP_CLIP_PREFIX)) {
@@ -53,51 +56,45 @@ function formatSourceBarLabel(clip: AudioClip<"1.0.0">): string {
   return clip.muted ? `Bar ${barNum} · Muted` : `Bar ${barNum}`;
 }
 
+function isSameClipSpan(
+  clip: AudioClip<"1.0.0">,
+  startTime: number,
+  endTime: number,
+  name: string,
+): boolean {
+  return (
+    Math.abs(clip.startTime - startTime) <= EPS &&
+    Math.abs(clip.endTime - endTime) <= EPS &&
+    clip.name === name
+  );
+}
+
 async function generatePattern(
   context: ExtensionContext<"1.0.0">,
   sources: SourceTrackInfo[],
   config: DialogConfig,
 ): Promise<void> {
-  const fillBars = new Set<number>([FILL_BAR_INDEX]);
   const totalBeats = TOTAL_BARS * 4;
   const tempo = context.application.song.tempo;
   const batchColor = PALETTE_COLORS[Math.floor(Math.random() * PALETTE_COLORS.length)]!;
   const runId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
-  // Only trigger sidechain ducking when Kick / Snare are actually assigned and generated
   const hasAssignedKick = config.assignments.includes("Kick");
-  const hasAssignedSnare = config.assignments.includes("Snare");
+  const hasAssignedSnare =
+    config.assignments.includes("Snare") || config.assignments.includes("Snare Layer");
 
   const refKickTimes =
     config.scFromKick && hasAssignedKick
-      ? buildRolePattern(
-          config.style,
-          fillBars,
-          config.fillVariation,
-          "Kick",
-          [],
-          [],
-          false,
-          false,
-          false,
-          false,
-        ).map((e) => e.startTime)
+      ? buildRolePattern(config.style, "Kick", [], [], false, false, false, false).map(
+          (e) => e.startTime,
+        )
       : [];
 
   const refSnareTimes =
     config.scFromSnare && hasAssignedSnare
-      ? buildRolePattern(
-          config.style,
-          fillBars,
-          config.fillVariation,
-          "Snare",
-          [],
-          [],
-          false,
-          false,
-          false,
-          false,
-        ).map((e) => e.startTime)
+      ? buildRolePattern(config.style, "Snare", [], [], false, false, false, false).map(
+          (e) => e.startTime,
+        )
       : [];
 
   const effectiveScFromKick = config.scFromKick && refKickTimes.length > 0;
@@ -115,20 +112,27 @@ async function generatePattern(
     origDuration: number;
     effectiveDuration: number;
     origFilePath: string;
+    preserveExistingTailSource: boolean;
     backupFilePath: string;
     placements: ResolvedClipPlacement[];
   }
 
   const plans: TrackGenerationPlan[] = [];
-  for (let i = 0; i < sources.length; i++) {
-    const role = config.assignments[i];
-    if (!role || role === ROLE_DONT_USE) continue;
+  const tracksToClear: SourceTrackInfo[] = [];
 
+  for (let i = 0; i < sources.length; i++) {
     const source = sources[i]!;
+    const role = config.assignments[i];
+
+    if (!role || role === ROLE_DONT_USE) {
+      if (source.hasGeneratedContent) {
+        tracksToClear.push(source);
+      }
+      continue;
+    }
+
     const events = buildRolePattern(
       config.style,
-      fillBars,
-      config.fillVariation,
       role,
       refKickTimes,
       refSnareTimes,
@@ -138,7 +142,12 @@ async function generatePattern(
       effectiveScFromSnare,
     );
 
-    if (events.length === 0) continue;
+    if (events.length === 0) {
+      if (source.hasGeneratedContent) {
+        tracksToClear.push(source);
+      }
+      continue;
+    }
 
     const baseClipName = source.baseClipName || source.fileBaseName || role;
     const origDuration = Math.max(0.0625, source.clip.endTime - source.clip.startTime);
@@ -155,12 +164,13 @@ async function generatePattern(
       origDuration,
       effectiveDuration: origDuration,
       origFilePath: source.clip.filePath,
+      preserveExistingTailSource: source.isAtOrAfterPatternEnd,
       backupFilePath: "",
       placements: [],
     });
   }
 
-  if (plans.length === 0) {
+  if (plans.length === 0 && tracksToClear.length === 0) {
     await showErrorDialog(
       context,
       `No active events to generate for ${config.style} with the selected track roles.`,
@@ -182,13 +192,13 @@ async function generatePattern(
       let committed = false;
 
       try {
-        // Stage 1: Render each source clip fresh via renderPreFxAudio (awaiting unmute transactions),
-        // decode PCM once per track, verify non-silent audio, and write all variants in parallel.
+        // Stage 1: Render each source clip via renderPreFxAudio, decode PCM once,
+        // verify non-silent audio, and encode/write all unique variants concurrently.
         for (let pIdx = 0; pIdx < plans.length; pIdx++) {
           if (abortSignal.aborted) return;
 
           const plan = plans[pIdx]!;
-          const progress = Math.round((pIdx / plans.length) * 45);
+          const progress = Math.round((pIdx / Math.max(1, plans.length)) * 45);
           await update(`Rendering source: ${plan.outputTrackName}`, progress);
 
           const wasClipMuted = plan.source.clip.muted;
@@ -232,11 +242,10 @@ async function generatePattern(
 
           if (decoded.frames === 0 || decoded.peakAmplitude <= 1e-7) {
             throw new Error(
-              `Rendered audio for "${plan.source.trackName}" (${plan.source.sourceBarLabel}) is silent. Check that the source clip has audible audio and is not completely faded out.`,
+              `Rendered audio for "${plan.source.trackName}" (${plan.source.sourceBarLabel}) is silent. Check that the source clip has audible audio.`,
             );
           }
 
-          // Align effective clip duration to actual rendered PCM duration (prevents Warp OFF overrun)
           if (tempo > 0 && decoded.durationSec > 0) {
             const renderedBeats = (decoded.durationSec * tempo) / 60;
             plan.effectiveDuration = Math.max(0.0625, Math.min(plan.origDuration, renderedBeats));
@@ -276,10 +285,12 @@ async function generatePattern(
             });
           };
 
-          // Reserve clean 0 dB full-length WAV (shared by [BAK] tail clip and untrimmed 0 dB hits)
-          const backupCacheKey = `${pIdx}|full|0.0|nf`;
-          queueVariant(backupCacheKey, "bak", undefined, 0, false);
-          plan.backupFilePath = backupCacheKey;
+          // Only create a new [BAK] WAV if the source did NOT already sit at bar 17+
+          if (!plan.preserveExistingTailSource) {
+            const backupCacheKey = `${pIdx}|full|0.0|nf`;
+            queueVariant(backupCacheKey, "bak", undefined, 0, false);
+            plan.backupFilePath = backupCacheKey;
+          }
 
           for (let eIdx = 0; eIdx < plan.events.length; eIdx++) {
             const ev = plan.events[eIdx]!;
@@ -317,7 +328,6 @@ async function generatePattern(
 
           if (abortSignal.aborted) return;
 
-          // Encode from in-memory DecodedAudio and write all track variants concurrently
           await Promise.all(
             pendingWrites.map(async (job) => {
               const wavBytes = encodeDecodedVariantToWav(decoded, {
@@ -351,27 +361,39 @@ async function generatePattern(
         if (abortSignal.aborted) return;
 
         for (const plan of plans) {
-          const importedBackup = importedVariants.get(plan.backupFilePath);
-          if (importedBackup) {
-            plan.backupFilePath = importedBackup;
+          if (plan.backupFilePath) {
+            const importedBackup = importedVariants.get(plan.backupFilePath);
+            if (importedBackup) plan.backupFilePath = importedBackup;
           }
           for (const pl of plan.placements) {
             const imported = importedVariants.get(pl.filePath);
-            if (imported) {
-              pl.filePath = imported;
-            }
+            if (imported) pl.filePath = imported;
           }
         }
 
-        // Stage 3: Replace overlapping clips in [0, totalBeats), old [BAK] clips, and the consumed
-        // source clip on the SAME tracks, place the 16-bar pattern (Warp OFF), and keep a fresh
-        // muted [BAK] clip right at bar 17.
+        // Stage 3A: Clear old generated patterns on tracks switched to DON'T USE (preserving bar 17+ [BAK])
+        for (let i = 0; i < tracksToClear.length; i++) {
+          if (abortSignal.aborted) return;
+
+          const src = tracksToClear[i]!;
+          const oldPatternClips = src.track.arrangementClips.filter(
+            (c) => c.startTime < totalBeats - EPS && c.endTime > EPS,
+          );
+          if (oldPatternClips.length > 0) {
+            await update(`Clearing ${src.trackName}...`, 66);
+            await context.withinTransaction(() =>
+              Promise.all(oldPatternClips.map((clip) => src.track.deleteClip(clip))),
+            );
+          }
+        }
+
+        // Stage 3B: Place 16-bar patterns on the SAME tracks; preserve bar 17+ source clip untouched
         for (let i = 0; i < plans.length; i++) {
           if (abortSignal.aborted) return;
 
           const plan = plans[i]!;
           const targetTrack = plan.source.track;
-          const progress = 68 + Math.round((i / plans.length) * 30);
+          const progress = 68 + Math.round((i / Math.max(1, plans.length)) * 30);
           await update(
             `Building ${plan.outputTrackName} (${plan.placements.length} clips)...`,
             progress,
@@ -380,11 +402,12 @@ async function generatePattern(
           const clipsToRemove = targetTrack.arrangementClips.filter((c) => {
             const overlapsPattern = c.startTime < totalBeats - EPS && c.endTime > EPS;
             const isOldBackup = c.name.startsWith(BACKUP_CLIP_PREFIX);
-            const isConsumedSource =
-              Math.abs(c.startTime - plan.origStartTime) <= EPS &&
-              Math.abs(c.endTime - plan.origEndTime) <= EPS &&
-              c.name === plan.origClipName;
-            return overlapsPattern || isOldBackup || isConsumedSource;
+            const isPreservedSource =
+              plan.preserveExistingTailSource &&
+              isSameClipSpan(c, plan.origStartTime, plan.origEndTime, plan.origClipName);
+
+            if (isPreservedSource) return false;
+            return overlapsPattern || isOldBackup;
           });
 
           if (clipsToRemove.length > 0) {
@@ -395,28 +418,32 @@ async function generatePattern(
 
           if (abortSignal.aborted) return;
 
-          const [createdClips, backupClip] = await context.withinTransaction(() =>
-            Promise.all([
-              Promise.all(
-                plan.placements.map((pl) =>
-                  targetTrack
-                    .createAudioClip({
-                      filePath: pl.filePath,
-                      startTime: pl.startTime,
-                      duration: pl.duration,
-                      isWarped: false,
-                    })
-                    .then((clip) => ({ clip, pl })),
-                ),
+          const createdClips = await context.withinTransaction(() =>
+            Promise.all(
+              plan.placements.map((pl) =>
+                targetTrack
+                  .createAudioClip({
+                    filePath: pl.filePath,
+                    startTime: pl.startTime,
+                    duration: pl.duration,
+                    isWarped: false,
+                  })
+                  .then((clip) => ({ clip, pl })),
               ),
+            ),
+          );
+
+          let createdBackupClip: AudioClip<"1.0.0"> | null = null;
+          if (!plan.preserveExistingTailSource && plan.backupFilePath) {
+            createdBackupClip = await context.withinTransaction(() =>
               targetTrack.createAudioClip({
                 filePath: plan.backupFilePath,
                 startTime: totalBeats,
                 duration: plan.effectiveDuration,
                 isWarped: false,
               }),
-            ]),
-          );
+            );
+          }
 
           await context.withinTransaction(() => {
             targetTrack.name = plan.outputTrackName;
@@ -424,16 +451,21 @@ async function generatePattern(
               clip.name = pl.name;
               clip.color = batchColor;
             }
-            backupClip.name = `${BACKUP_CLIP_PREFIX}${plan.baseClipName}`;
-            backupClip.muted = true;
+            if (createdBackupClip) {
+              createdBackupClip.name = `${BACKUP_CLIP_PREFIX}${plan.baseClipName}`;
+              createdBackupClip.muted = true;
+            } else if (plan.preserveExistingTailSource && !plan.source.clip.muted) {
+              plan.source.clip.muted = true;
+            }
           });
         }
 
-        // Persist only source & backup file bindings (no cache bloat from ducked variants)
         postMemoryBindings = plans.map((plan) => ({
           trackName: plan.outputTrackName,
           clipName: plan.baseClipName,
-          filePaths: [plan.origFilePath, plan.backupFilePath],
+          filePaths: plan.backupFilePath
+            ? [plan.origFilePath, plan.backupFilePath]
+            : [plan.origFilePath],
           role: plan.role,
         }));
 
@@ -459,7 +491,7 @@ async function generatePattern(
   );
 
   if (postMemoryBindings.length > 0) {
-    await saveRememberedState(context, sources, config, postMemoryBindings);
+    saveRememberedState(sources, config, postMemoryBindings);
   }
 
   if (fatalError) {
@@ -490,7 +522,7 @@ export function activate(activation: ActivationContext): void {
             t instanceof AudioTrack && selectedTrackSet.has(t),
         );
 
-        const savedState = await loadRememberedState(context);
+        const savedState = loadRememberedState();
         const patternEndBeats = TOTAL_BARS * 4;
 
         interface PendingSource {
@@ -502,15 +534,14 @@ export function activate(activation: ActivationContext): void {
           fileBaseName: string;
           filePath: string;
           sourceBarLabel: string;
-          isFromBackup: boolean;
+          isAtOrAfterPatternEnd: boolean;
+          hasGeneratedContent: boolean;
           rememberedRole: TrackRoleAssignment | null;
         }
 
         const pending: PendingSource[] = [];
         const usedRoles = new Set<DrumRole>();
 
-        // Pass 1: Prefer the first clip starting right after the generated pattern (bar 17+),
-        // prioritizing unmuted replacements over muted [BAK], then falling back to bars 1..16.
         for (const track of orderedSelectedTracks) {
           const allValidAudioClips = track.arrangementClips
             .filter(
@@ -535,9 +566,15 @@ export function activate(activation: ActivationContext): void {
           const filePath = chosenClip.filePath ?? "";
           const fileBaseName = filePath ? path.basename(filePath, path.extname(filePath)) : "";
           const baseClipName = stripBackupPrefix(chosenClip.name) || fileBaseName;
-          const isFromBackup =
-            chosenClip.startTime >= patternEndBeats - EPS &&
-            chosenClip.name.startsWith(BACKUP_CLIP_PREFIX);
+          const isAtOrAfterPatternEnd = chosenClip.startTime >= patternEndBeats - EPS;
+
+          const hasGeneratedContent =
+            clipsAfterPattern.some((c) => c.name.startsWith(BACKUP_CLIP_PREFIX)) ||
+            allValidAudioClips.some(
+              (c) =>
+                c.startTime < patternEndBeats - EPS &&
+                isGeneratedClipFile(c.filePath ?? ""),
+            );
 
           const rememberedRole = lookupRememberedRole(
             savedState,
@@ -559,12 +596,12 @@ export function activate(activation: ActivationContext): void {
             fileBaseName,
             filePath,
             sourceBarLabel: formatSourceBarLabel(chosenClip),
-            isFromBackup,
+            isAtOrAfterPatternEnd,
+            hasGeneratedContent,
             rememberedRole,
           });
         }
 
-        // Pass 2: Auto-detect roles only for tracks with no remembered assignment
         const sources: SourceTrackInfo[] = pending.map((item, idx) => {
           const suggestedRole =
             item.rememberedRole ??
@@ -580,7 +617,8 @@ export function activate(activation: ActivationContext): void {
             fileBaseName: item.fileBaseName,
             filePath: item.filePath,
             sourceBarLabel: item.sourceBarLabel,
-            isFromBackup: item.isFromBackup,
+            isAtOrAfterPatternEnd: item.isAtOrAfterPatternEnd,
+            hasGeneratedContent: item.hasGeneratedContent,
             suggestedRole,
           };
         });
@@ -601,7 +639,7 @@ export function activate(activation: ActivationContext): void {
         const config = parseDialogConfig(result, sources.length);
         if (!config) return;
 
-        await saveRememberedState(context, sources, config);
+        saveRememberedState(sources, config);
         await generatePattern(context, sources, config);
       } catch (e) {
         console.error("dnbmaker error:", e);
