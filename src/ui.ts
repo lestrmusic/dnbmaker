@@ -1,14 +1,12 @@
 import type { ExtensionContext } from "@ableton-extensions/sdk";
-import { normalizeFillVariation, normalizeRoleValue, normalizeStyleValue } from "./state";
+import { normalizeRoleValue, normalizeStyleValue } from "./state";
 import {
-  ALL_FILL_VARIATIONS,
   ALL_ROLES,
   ALL_STYLES,
   ERROR_DIALOG_HEIGHT,
   ERROR_DIALOG_WIDTH,
   ROLE_DONT_USE,
   type DialogConfig,
-  type FillVariation,
   type RememberedUiState,
   type SourceTrackInfo,
   type StyleName,
@@ -38,8 +36,8 @@ export function buildDialogUrl(
   savedState: RememberedUiState | null,
 ): string {
   const hasSources = sources.length > 0;
-  const initialStyle: StyleName = savedState?.style ?? "ROLLING";
-  const initialFillVar: FillVariation = savedState?.fillVariation ?? 1;
+  const anyClearable = sources.some((s) => s.hasGeneratedContent);
+  const initialStyle: StyleName = savedState?.style ?? "STANDARD";
   const initialScToHat: boolean = savedState ? savedState.scToHat : true;
   const initialScToHatAdd: boolean = savedState ? savedState.scToHatAdd : false;
   const initialScFromKick: boolean = savedState ? savedState.scFromKick : true;
@@ -48,11 +46,6 @@ export function buildDialogUrl(
   const styleButtonsHtml = ALL_STYLES.map(
     (style) =>
       `<button type="button" class="pill-btn" data-style="${escapeHtml(style)}">${escapeHtml(style)}</button>`,
-  ).join("");
-
-  const fillButtonsHtml = ALL_FILL_VARIATIONS.map(
-    (num) =>
-      `<button type="button" class="pill-btn" data-fill="${num}">Fill ${num}</button>`,
   ).join("");
 
   const roleOptionsHtml = (selected: TrackRoleAssignment): string => {
@@ -160,8 +153,8 @@ export function buildDialogUrl(
 
   .style-grid {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 6px;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 5px;
   }
 
   .pill-btn {
@@ -171,7 +164,7 @@ export function buildDialogUrl(
     border: 1px solid #7d8991;
     background: #252d33;
     color: #cfd8df;
-    font-size: 11px;
+    font-size: 10.6px;
     font-weight: 600;
     letter-spacing: 0.2px;
     cursor: pointer;
@@ -197,7 +190,7 @@ export function buildDialogUrl(
     display: flex;
     flex-direction: column;
     min-height: 150px;
-    max-height: 245px;
+    max-height: 235px;
   }
 
   .tracks-list {
@@ -303,49 +296,30 @@ export function buildDialogUrl(
     padding: 16px 8px;
   }
 
-  .bottom-controls {
-    display: grid;
-    grid-template-columns: 1.05fr 1.15fr;
-    gap: 10px;
-  }
-
-  .fill-fieldset {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-  }
-
-  .fill-var-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 6px;
-    margin: auto 0;
-  }
-
-  .fill-var-grid .pill-btn {
-    height: 32px;
-    font-size: 11px;
-  }
-
-  .check-inline {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: nowrap;
-  }
-
   .sc-subtitle {
-    margin: 1px 0 7px 0;
+    margin: 1px 0 8px 0;
     padding: 3px 6px;
     border: 1px solid #59656e;
     border-radius: 3px;
     background: transparent;
     color: #a9b6bf;
-    font-size: 9.4px;
+    font-size: 9.5px;
     font-weight: 600;
     letter-spacing: 0.45px;
     text-align: center;
     line-height: 1.2;
+  }
+
+  .sc-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.25fr;
+    gap: 12px;
+    align-items: start;
+  }
+
+  .sc-col + .sc-col {
+    border-left: 1px solid #44505a;
+    padding-left: 12px;
   }
 
   .sub-label {
@@ -357,10 +331,11 @@ export function buildDialogUrl(
     margin-bottom: 3px;
   }
 
-  .sub-section + .sub-section {
-    margin-top: 6px;
-    padding-top: 6px;
-    border-top: 1px solid #44505a;
+  .check-inline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: nowrap;
   }
 
   .check-row {
@@ -370,7 +345,7 @@ export function buildDialogUrl(
     padding: 2.5px 4px;
     border-radius: 4px;
     cursor: pointer;
-    transition: background 0.12s ease, opacity 0.12s ease;
+    transition: background 0.12s ease;
   }
 
   .check-row:hover {
@@ -411,7 +386,7 @@ export function buildDialogUrl(
   }
 
   .check-label {
-    font-size: 11.6px;
+    font-size: 11.8px;
     color: #e6edf2;
     font-weight: 500;
     white-space: nowrap;
@@ -498,18 +473,11 @@ export function buildDialogUrl(
         </div>
       </fieldset>
 
-      <div class="bottom-controls">
-        <fieldset class="group fill-fieldset">
-          <legend>Fill</legend>
-          <div class="fill-var-grid" id="fillVarRow">
-            ${fillButtonsHtml}
-          </div>
-        </fieldset>
-
-        <fieldset class="group">
-          <legend>SIDECHAIN</legend>
-          <div class="sc-subtitle">USING CLIP GAIN FOR DUCKING</div>
-          <div class="sub-section">
+      <fieldset class="group">
+        <legend>SIDECHAIN</legend>
+        <div class="sc-subtitle">USING CLIP GAIN FOR DUCKING</div>
+        <div class="sc-grid">
+          <div class="sc-col">
             <div class="sub-label">To:</div>
             <div class="check-inline">
               <div class="check-row" id="scToHatCheck" role="checkbox" aria-checked="true" tabindex="0">
@@ -526,7 +494,7 @@ export function buildDialogUrl(
               </div>
             </div>
           </div>
-          <div class="sub-section">
+          <div class="sc-col">
             <div class="sub-label">From:</div>
             <div class="check-inline">
               <div class="check-row" id="scFromKickCheck" role="checkbox" aria-checked="true" tabindex="0">
@@ -543,8 +511,8 @@ export function buildDialogUrl(
               </div>
             </div>
           </div>
-        </fieldset>
-      </div>
+        </div>
+      </fieldset>
 
       <div class="actions">
         <button type="button" class="btn btn-primary" id="generateBtn"${hasSources ? "" : " disabled"}>Generate</button>
@@ -575,22 +543,12 @@ export function buildDialogUrl(
   <script>
     (function () {
       var hasSources = ${hasSources ? "true" : "false"};
+      var anyClearable = ${anyClearable ? "true" : "false"};
       var submitted = false;
       var DONT_USE_VALUE = ${safeJsonForScript(ROLE_DONT_USE)};
-      var DEFAULT_FILL_BY_STYLE = {
-        "ROLLING": 1,
-        "STANDARD": 2,
-        "STRAIGHT": 3,
-        "STEPPER": 4,
-        "NEURO": 5,
-        "JUNGLE": 6,
-        "HALFTIME": 7,
-        "DEEP MINIMAL": 8
-      };
 
       var state = {
         style: ${safeJsonForScript(initialStyle)},
-        fillVariation: ${initialFillVar},
         scToHat: ${initialScToHat ? "true" : "false"},
         scToHatAdd: ${initialScToHatAdd ? "true" : "false"},
         scFromKick: ${initialScFromKick ? "true" : "false"},
@@ -598,7 +556,6 @@ export function buildDialogUrl(
       };
 
       var styleBtns = Array.prototype.slice.call(document.querySelectorAll("#styleRow .pill-btn"));
-      var fillVarBtns = Array.prototype.slice.call(document.querySelectorAll("#fillVarRow .pill-btn"));
       var roleSelects = Array.prototype.slice.call(document.querySelectorAll(".role-select"));
 
       var scToHatEl = document.getElementById("scToHatCheck");
@@ -616,9 +573,6 @@ export function buildDialogUrl(
         styleBtns.forEach(function (btn) {
           btn.classList.toggle("active", btn.getAttribute("data-style") === state.style);
         });
-        fillVarBtns.forEach(function (btn) {
-          btn.classList.toggle("active", Number(btn.getAttribute("data-fill")) === state.fillVariation);
-        });
 
         setCheckUi(scToHatEl, state.scToHat);
         setCheckUi(scToHatAddEl, state.scToHatAdd);
@@ -628,7 +582,7 @@ export function buildDialogUrl(
         var anyAssigned = roleSelects.some(function (sel) {
           return sel.value !== DONT_USE_VALUE;
         });
-        generateBtn.disabled = submitted || !(hasSources && anyAssigned);
+        generateBtn.disabled = submitted || !(hasSources && (anyAssigned || anyClearable));
       }
 
       function sendResult(resultString) {
@@ -657,7 +611,6 @@ export function buildDialogUrl(
         sendResult(
           JSON.stringify({
             style: state.style,
-            fillVariation: state.fillVariation,
             scToHat: state.scToHat,
             scToHatAdd: state.scToHatAdd,
             scFromKick: state.scFromKick,
@@ -670,14 +623,6 @@ export function buildDialogUrl(
       styleBtns.forEach(function (btn) {
         btn.addEventListener("click", function () {
           state.style = btn.getAttribute("data-style");
-          state.fillVariation = DEFAULT_FILL_BY_STYLE[state.style] || 1;
-          syncUi();
-        });
-      });
-
-      fillVarBtns.forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          state.fillVariation = Number(btn.getAttribute("data-fill"));
           syncUi();
         });
       });
@@ -839,8 +784,6 @@ export function parseDialogConfig(raw: string, expectedTrackCount: number): Dial
     if (!parsed || typeof parsed !== "object") return null;
 
     const style = normalizeStyleValue(parsed.style);
-    const fillVariation = normalizeFillVariation(parsed.fillVariation);
-
     const rawAssignments = Array.isArray(parsed.assignments) ? parsed.assignments : [];
     const assignments: TrackRoleAssignment[] = [];
     for (let i = 0; i < expectedTrackCount; i++) {
@@ -849,7 +792,6 @@ export function parseDialogConfig(raw: string, expectedTrackCount: number): Dial
 
     return {
       style,
-      fillVariation,
       scToHat: Boolean(parsed.scToHat),
       scToHatAdd: Boolean(parsed.scToHatAdd),
       scFromKick: Boolean(parsed.scFromKick),
