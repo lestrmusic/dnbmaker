@@ -37,31 +37,9 @@ function sanitizeFileName(name: string): string {
   return cleaned.length > 0 ? cleaned.slice(0, 50) : "sample";
 }
 
-async function cleanTrackTemplate(
-  context: ExtensionContext<"1.0.0">,
-  track: AudioTrack<"1.0.0">,
-): Promise<void> {
-  const devices = [...track.devices];
-  const arrangementClips = [...track.arrangementClips];
-  const filledSlots = track.clipSlots.filter((slot) => slot.clip !== null);
-
-  await Promise.all([
-    ...devices.map((dev) => track.deleteDevice(dev)),
-    ...arrangementClips.map((clip) => track.deleteClip(clip)),
-    ...filledSlots.map((slot) => slot.deleteClip()),
-  ]);
-
-  context.withinTransaction(() => {
-    track.mute = false;
-    track.solo = false;
-    track.arm = false;
-  });
-}
-
 async function generatePattern(
   context: ExtensionContext<"1.0.0">,
   sources: SourceTrackInfo[],
-  anchorTrack: AudioTrack<"1.0.0">,
   config: DialogConfig,
 ): Promise<void> {
   const fillBars = new Set<number>();
@@ -105,9 +83,6 @@ async function generatePattern(
     role: DrumRole;
     outputTrackName: string;
     events: PatternEvent[];
-    origVolume: number;
-    origPanning: number;
-    origSends: number[];
     origDuration: number;
     origFilePath: string;
     placements: ResolvedClipPlacement[];
@@ -135,20 +110,11 @@ async function generatePattern(
 
     if (events.length === 0) continue;
 
-    const [origVolume, origPanning, origSends] = await Promise.all([
-      source.track.mixer.volume.getValue(),
-      source.track.mixer.panning.getValue(),
-      Promise.all(source.track.mixer.sends.map((s) => s.getValue())),
-    ]);
-
     plans.push({
       source,
       role,
       outputTrackName: `${role}-${config.style}`,
       events,
-      origVolume,
-      origPanning,
-      origSends,
       origDuration: source.clip.duration,
       origFilePath: source.clip.filePath,
       placements: [],
@@ -171,12 +137,12 @@ async function generatePattern(
     async (update, abortSignal) => {
       const tempFilesToClean: string[] = [];
       const importedFilesToClean: string[] = [];
-      const createdTracks: AudioTrack<"1.0.0">[] = [];
       const stagedVariants = new Map<string, string>();
       const importedVariants = new Map<string, string>();
       let committed = false;
 
       try {
+        // Stage 1: Render each source clip pre-FX once before modifying any track
         for (let pIdx = 0; pIdx < plans.length; pIdx++) {
           if (abortSignal.aborted) return;
 
@@ -254,6 +220,7 @@ async function generatePattern(
 
         if (abortSignal.aborted) return;
 
+        // Stage 2: Import prepared WAV variants into project
         const variantEntries = Array.from(stagedVariants.entries());
         for (let i = 0; i < variantEntries.length; i++) {
           if (abortSignal.aborted) return;
@@ -278,61 +245,27 @@ async function generatePattern(
           }
         }
 
-        await update("Creating tracks...", 68);
-        const song = context.application.song;
-
-        const firstDup = await song.duplicateTrack(anchorTrack);
-        if (!(firstDup instanceof AudioTrack)) {
-          throw new Error("Failed to create audio track below selection.");
-        }
-        createdTracks.push(firstDup);
-        await cleanTrackTemplate(context, firstDup);
-
-        for (let i = 1; i < plans.length; i++) {
-          if (abortSignal.aborted) return;
-          const prevTrack = createdTracks[i - 1]!;
-          const nextDup = await song.duplicateTrack(prevTrack);
-          if (!(nextDup instanceof AudioTrack)) {
-            throw new Error("Failed to duplicate audio track.");
-          }
-          createdTracks.push(nextDup);
-        }
-
-        if (abortSignal.aborted) return;
-
-        context.withinTransaction(() => {
-          for (let i = 0; i < plans.length; i++) {
-            createdTracks[i]!.name = plans[i]!.outputTrackName;
-          }
-        });
-
-        await context.withinTransaction(() =>
-          Promise.all(
-            plans.flatMap((plan, i) => {
-              const targetTrack = createdTracks[i]!;
-              const ops: Promise<void>[] = [
-                targetTrack.mixer.volume.setValue(plan.origVolume),
-                targetTrack.mixer.panning.setValue(plan.origPanning),
-              ];
-              const sendCount = Math.min(plan.origSends.length, targetTrack.mixer.sends.length);
-              for (let s = 0; s < sendCount; s++) {
-                ops.push(targetTrack.mixer.sends[s]!.setValue(plan.origSends[s]!));
-              }
-              return ops;
-            }),
-          ),
-        );
-
+        // Stage 3: Replace overlapping clips in [0, totalBeats) on the SAME source tracks
+        // and place the generated pattern with Warp OFF (no duplicate/new tracks created).
         for (let i = 0; i < plans.length; i++) {
           if (abortSignal.aborted) return;
 
           const plan = plans[i]!;
-          const targetTrack = createdTracks[i]!;
-          const progress = 72 + Math.round((i / plans.length) * 26);
+          const targetTrack = plan.source.track;
+          const progress = 68 + Math.round((i / plans.length) * 30);
           await update(
             `Building ${plan.outputTrackName} (${plan.placements.length} clips)...`,
             progress,
           );
+
+          const overlappingClips = targetTrack.arrangementClips.filter(
+            (c) => c.startTime < totalBeats - EPS && c.endTime > EPS,
+          );
+          if (overlappingClips.length > 0) {
+            await Promise.all(overlappingClips.map((clip) => targetTrack.deleteClip(clip)));
+          }
+
+          if (abortSignal.aborted) return;
 
           const createdClips = await context.withinTransaction(() =>
             Promise.all(
@@ -350,6 +283,7 @@ async function generatePattern(
           );
 
           context.withinTransaction(() => {
+            targetTrack.name = plan.outputTrackName;
             for (const { clip, pl } of createdClips) {
               clip.name = pl.name;
               clip.color = batchColor;
@@ -363,11 +297,6 @@ async function generatePattern(
         fatalError = e instanceof Error ? e.message : String(e);
         console.error("dnbmaker error:", e);
       } finally {
-        if (!committed && createdTracks.length > 0) {
-          for (const track of createdTracks) {
-            await context.application.song.deleteTrack(track).catch(() => undefined);
-          }
-        }
         await Promise.all(
           tempFilesToClean.map((filePath) => fs.unlink(filePath).catch(() => undefined)),
         );
@@ -407,7 +336,6 @@ export function activate(activation: ActivationContext): void {
           t instanceof AudioTrack && selectedTrackSet.has(t),
       );
 
-      const anchorTrack = orderedSelectedTracks[orderedSelectedTracks.length - 1];
       const savedState = await loadRememberedState(context);
       const usedRoles = new Set<DrumRole>();
       const sources: SourceTrackInfo[] = [];
@@ -470,13 +398,13 @@ export function activate(activation: ActivationContext): void {
         return;
       }
 
-      if (sources.length === 0 || !anchorTrack) return;
+      if (sources.length === 0) return;
 
       const config = parseDialogConfig(result, sources.length);
       if (!config) return;
 
       await saveRememberedState(context, sources, config);
-      await generatePattern(context, sources, anchorTrack, config);
+      await generatePattern(context, sources, config);
     })().catch((e) => {
       console.error("dnbmaker error:", e);
       const msg = e instanceof Error ? e.message : String(e);
