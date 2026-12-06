@@ -1,8 +1,4 @@
-import * as fs from "node:fs/promises";
-import * as path from "node:path";
-import type { ExtensionContext } from "@ableton-extensions/sdk";
 import {
-  ALL_FILL_VARIATIONS,
   ALL_ROLES,
   ALL_STYLES,
   ASSIGNMENT_MEMORY_TTL_MS,
@@ -11,7 +7,6 @@ import {
   ROLE_DONT_USE,
   type DialogConfig,
   type DrumRole,
-  type FillVariation,
   type RememberedAssignmentEntry,
   type RememberedUiState,
   type SourceTrackInfo,
@@ -19,6 +14,7 @@ import {
   type TrackRoleAssignment,
 } from "./types";
 
+// Pure RAM-only session state (5-minute TTL, zero disk writes)
 let inMemoryState: RememberedUiState | null = null;
 
 export interface ExtraMemoryBinding {
@@ -58,15 +54,7 @@ export function normalizeStyleValue(val: unknown): StyleName {
   if (typeof val === "string" && (ALL_STYLES as readonly string[]).includes(val)) {
     return val as StyleName;
   }
-  return "ROLLING";
-}
-
-export function normalizeFillVariation(val: unknown): FillVariation {
-  const num = Number(val);
-  if ((ALL_FILL_VARIATIONS as readonly number[]).includes(num)) {
-    return num as FillVariation;
-  }
-  return 1;
+  return "STANDARD";
 }
 
 function isGenericTrackName(trackName: string): boolean {
@@ -118,82 +106,23 @@ function pruneRememberedKeys(
   return out;
 }
 
-function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | null {
-  if (!raw || typeof raw !== "object") return null;
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.updatedAt !== "number" || now - obj.updatedAt > ASSIGNMENT_MEMORY_TTL_MS) {
-    return null;
-  }
-
-  const style = normalizeStyleValue(obj.style);
-  const fillVariation = normalizeFillVariation(obj.fillVariation);
-
-  const rawByKey = createSafeDict();
-  if (obj.byKey && typeof obj.byKey === "object") {
-    for (const [k, v] of Object.entries(obj.byKey as Record<string, unknown>)) {
-      if (v && typeof v === "object") {
-        const entry = v as Record<string, unknown>;
-        if (
-          typeof entry.updatedAt === "number" &&
-          now - entry.updatedAt <= ASSIGNMENT_MEMORY_TTL_MS
-        ) {
-          rawByKey[k] = {
-            role: normalizeRoleValue(entry.role),
-            updatedAt: entry.updatedAt,
-          };
-        }
-      }
-    }
-  }
-
-  return {
-    updatedAt: obj.updatedAt,
-    style,
-    fillVariation,
-    scToHat: obj.scToHat === undefined ? true : Boolean(obj.scToHat),
-    scToHatAdd: Boolean(obj.scToHatAdd),
-    scFromKick: obj.scFromKick === undefined ? true : Boolean(obj.scFromKick),
-    scFromSnare: obj.scFromSnare === undefined ? true : Boolean(obj.scFromSnare),
-    byKey: pruneRememberedKeys(rawByKey, now),
-  };
-}
-
-function getStateFilePath(context: ExtensionContext<"1.0.0">): string | null {
-  const dir = context.environment.storageDirectory ?? context.environment.tempDirectory;
-  if (!dir) return null;
-  return path.join(dir, "dnbmaker_state_v6.json");
-}
-
-export async function loadRememberedState(
-  context: ExtensionContext<"1.0.0">,
-): Promise<RememberedUiState | null> {
+export function loadRememberedState(): RememberedUiState | null {
   const now = Date.now();
-  if (inMemoryState && now - inMemoryState.updatedAt <= ASSIGNMENT_MEMORY_TTL_MS) {
-    return inMemoryState;
-  }
-
-  const statePath = getStateFilePath(context);
-  if (!statePath) return null;
-
-  try {
-    const raw = await fs.readFile(statePath, "utf8");
-    const validated = sanitizeLoadedState(JSON.parse(raw), now);
-    if (!validated) return null;
-    inMemoryState = validated;
-    return validated;
-  } catch {
+  if (!inMemoryState || now - inMemoryState.updatedAt > ASSIGNMENT_MEMORY_TTL_MS) {
+    inMemoryState = null;
     return null;
   }
+  inMemoryState.byKey = pruneRememberedKeys(inMemoryState.byKey, now);
+  return inMemoryState;
 }
 
-export async function saveRememberedState(
-  context: ExtensionContext<"1.0.0">,
+export function saveRememberedState(
   sources: SourceTrackInfo[],
   config: DialogConfig,
   extraBindings: ExtraMemoryBinding[] = [],
-): Promise<void> {
+): void {
   const now = Date.now();
-  const prev = await loadRememberedState(context);
+  const prev = loadRememberedState();
   const byKey = createSafeDict();
 
   if (prev && prev.byKey) {
@@ -235,36 +164,15 @@ export async function saveRememberedState(
     }
   }
 
-  const nextState: RememberedUiState = {
+  inMemoryState = {
     updatedAt: now,
     style: config.style,
-    fillVariation: config.fillVariation,
     scToHat: config.scToHat,
     scToHatAdd: config.scToHatAdd,
     scFromKick: config.scFromKick,
     scFromSnare: config.scFromSnare,
     byKey: pruneRememberedKeys(byKey, now),
   };
-
-  inMemoryState = nextState;
-
-  const statePath = getStateFilePath(context);
-  if (!statePath) return;
-
-  const serialized = JSON.stringify(nextState);
-  const tmpPath = `${statePath}.${process.pid}.${now}.tmp`;
-  try {
-    await fs.mkdir(path.dirname(statePath), { recursive: true });
-    await fs.writeFile(tmpPath, serialized, "utf8");
-    try {
-      await fs.rename(tmpPath, statePath);
-    } catch {
-      await fs.writeFile(statePath, serialized, "utf8");
-      await fs.unlink(tmpPath).catch(() => undefined);
-    }
-  } catch {
-    await fs.unlink(tmpPath).catch(() => undefined);
-  }
 }
 
 export function lookupRememberedRole(
@@ -340,6 +248,7 @@ const RIDE_FALSE_POSITIVES = new Set([
 ]);
 
 const GENERATED_ROLE_ORDER: DrumRole[] = [
+  "Snare Layer",
   "Snare Ghost",
   "Hat Add",
   "Tom Add",
@@ -382,7 +291,7 @@ export function detectRoleFromText(
     return ROLE_DONT_USE;
   };
 
-  // Instant match for tracks previously named by this extension (e.g., "Hat Add-ROLLING")
+  // Instant match for tracks previously named by this extension (e.g., "Snare Layer-STANDARD")
   const trimmedTrackLower = trackName.trim().toLowerCase();
   for (const role of GENERATED_ROLE_ORDER) {
     const roleLower = role.toLowerCase();
@@ -415,6 +324,20 @@ export function detectRoleFromText(
     hasPhrase("snare ghost", "ghost snare", "ghost hit") ||
     tokens.some((t) => t.includes("ghost"));
 
+  const hasSnareLayerModifier =
+    hasPhrase(
+      "snare layer",
+      "snr layer",
+      "clap layer",
+      "top snare",
+      "snare top",
+      "snare body",
+      "snare 2",
+      "snr 2",
+    ) ||
+    hasToken("snarelayer", "snrlayer", "topsnare", "snaretop", "claplayer") ||
+    (hasSnareWord && hasToken("layer", "top", "body", "2", "add"));
+
   const hasHatWord =
     hasToken("hat", "hats", "hihat", "hihats", "hh", "ch", "oh", "shaker", "shakers") ||
     hasPhrase("hi hat", "closed hat", "open hat") ||
@@ -442,7 +365,6 @@ export function detectRoleFromText(
         (t === "tom" || t === "toms" || t.endsWith("tom") || t.endsWith("toms")),
     );
 
-  // Only high/secondary modifiers map to Tom Add; low/floor/mid map to primary Tom
   const hasTomAddModifier =
     hasPhrase("tom add", "tom 2", "high tom", "hi tom", "rack tom") ||
     hasToken("tomadd", "hightom", "hitom", "racktom") ||
@@ -475,9 +397,11 @@ export function detectRoleFromText(
     "tambourine",
   );
 
-  // Compound & specific roles first
   if (hasGhostWord) {
     return tryPick("Snare Ghost");
+  }
+  if (hasSnareLayerModifier) {
+    return tryPick("Snare Layer", "Snare");
   }
   if (hasHatAddModifier) {
     return tryPick("Hat Add", "Hat");
@@ -486,12 +410,11 @@ export function detectRoleFromText(
     return tryPick("Tom Add", "Tom");
   }
 
-  // Primary core drum roles
   if (hasKickWord) {
     return tryPick("Kick");
   }
   if (hasSnareWord) {
-    return tryPick("Snare", "Snare Ghost");
+    return tryPick("Snare", "Snare Layer");
   }
   if (hasHatWord) {
     return tryPick("Hat", "Hat Add");
