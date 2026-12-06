@@ -12,10 +12,6 @@ function sanitizeSample(value: number): number {
   return Number.isFinite(value) ? value : 0;
 }
 
-/**
- * Decodes a WAV buffer once into normalized Float32 PCM, sanitizes NaN/Inf,
- * collapses identical dual-mono stereo down to mono, and computes peak amplitude.
- */
 export function decodeWavBuffer(buffer: Buffer): DecodedAudio {
   if (
     buffer.length < 44 ||
@@ -113,7 +109,6 @@ export function decodeWavBuffer(buffer: Buffer): DecodedAudio {
     throw new Error(`Unsupported WAV format (code ${audioFormat}, ${bitsPerSample}-bit).`);
   }
 
-  // Collapse identical dual-mono stereo renders to single-channel mono once
   let outChannels = numChannels;
   let samples = rawSamples;
   let peakAmplitude = 0;
@@ -159,9 +154,6 @@ export function decodeWavBuffer(buffer: Buffer): DecodedAudio {
   };
 }
 
-/**
- * Encodes Float32 PCM into a spec-compliant IEEE Float WAV (18-byte fmt with cbSize=0 + fact).
- */
 function encodeFloat32Wav(
   samples: Float32Array,
   sampleRate: number,
@@ -175,12 +167,10 @@ function encodeFloat32Wav(
   const headerSize = 58;
   const out = Buffer.allocUnsafe(headerSize + dataSize);
 
-  // RIFF header (12 bytes)
   out.write("RIFF", 0, "ascii");
   out.writeUInt32LE(50 + dataSize, 4);
   out.write("WAVE", 8, "ascii");
 
-  // fmt chunk (26 bytes: 8-byte header + 18-byte WAVEFORMATEX body)
   out.write("fmt ", 12, "ascii");
   out.writeUInt32LE(18, 16);
   out.writeUInt16LE(3, 20); // WAVE_FORMAT_IEEE_FLOAT
@@ -191,12 +181,10 @@ function encodeFloat32Wav(
   out.writeUInt16LE(32, 34);
   out.writeUInt16LE(0, 36); // cbSize = 0
 
-  // fact chunk (12 bytes)
   out.write("fact", 38, "ascii");
   out.writeUInt32LE(4, 42);
   out.writeUInt32LE(frames, 46);
 
-  // data chunk header (8 bytes)
   out.write("data", 50, "ascii");
   out.writeUInt32LE(dataSize, 54);
 
@@ -217,9 +205,6 @@ function encodeFloat32Wav(
   return out;
 }
 
-/**
- * Fast in-memory variant generator from already-decoded PCM (trim, gain, 3ms raised-cosine fade-out).
- */
 export function encodeDecodedVariantToWav(
   audio: DecodedAudio,
   options: ProcessWavOptions,
@@ -237,7 +222,6 @@ export function encodeDecodedVariantToWav(
   const needsGain = Math.abs(gainLinear - 1) > 1e-7;
   const needsFade = options.applyFadeOut3ms && outFrames > 1;
 
-  // Fast path: full length, 0 dB, no fade-out -> zero extra Float32Array allocation
   if (outFrames === audio.frames && !needsGain && !needsFade) {
     return encodeFloat32Wav(samples, sampleRate, numChannels, outFrames);
   }
@@ -269,8 +253,4 @@ export function encodeDecodedVariantToWav(
   }
 
   return encodeFloat32Wav(outSamples, sampleRate, numChannels, outFrames);
-}
-
-export function processWavBuffer(inputWav: Buffer, options: ProcessWavOptions): Buffer {
-  return encodeDecodedVariantToWav(decodeWavBuffer(inputWav), options);
 }
