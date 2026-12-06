@@ -7,10 +7,11 @@ export const FADE_OUT_MS = 3;
 export const SNARE_GHOST_GAIN_DB = -9;
 export const HAT_DUCK_KICK_DB = -5;
 export const HAT_DUCK_SNARE_DB = -3;
-export const ASSIGNMENT_MEMORY_TTL_MS = 10 * 60 * 1000;
+export const ASSIGNMENT_MEMORY_TTL_MS = 60 * 60 * 1000;
+export const BACKUP_CLIP_PREFIX = "[BAK] ";
 
 export const DIALOG_WIDTH = 560;
-export const DIALOG_HEIGHT = 700;
+export const DIALOG_HEIGHT = 620;
 export const ERROR_DIALOG_WIDTH = 380;
 export const ERROR_DIALOG_HEIGHT = 210;
 
@@ -67,8 +68,10 @@ export interface SourceTrackInfo {
   clip: AudioClip<"1.0.0">;
   trackName: string;
   clipName: string;
+  baseClipName: string;
   fileBaseName: string;
   filePath: string;
+  isFromBackup: boolean;
   suggestedRole: TrackRoleAssignment;
 }
 
