@@ -10,8 +10,11 @@ export const HAT_DUCK_SNARE_DB = -3;
 export const ASSIGNMENT_MEMORY_TTL_MS = 60 * 60 * 1000;
 export const BACKUP_CLIP_PREFIX = "[BAK] ";
 
+export const TOTAL_BARS = 16 as const;
+export const FILL_BAR_INDEX = 15 as const;
+
 export const DIALOG_WIDTH = 560;
-export const DIALOG_HEIGHT = 620;
+export const DIALOG_HEIGHT = 580;
 export const ERROR_DIALOG_WIDTH = 380;
 export const ERROR_DIALOG_HEIGHT = 210;
 
@@ -77,9 +80,6 @@ export interface SourceTrackInfo {
 
 export interface DialogConfig {
   style: StyleName;
-  bars: 8 | 16;
-  fillBar8: boolean;
-  fillBar16: boolean;
   fillVariation: FillVariation;
   scToHat: boolean;
   scToHatAdd: boolean;
@@ -96,9 +96,6 @@ export interface RememberedAssignmentEntry {
 export interface RememberedUiState {
   updatedAt: number;
   style: StyleName;
-  bars: 8 | 16;
-  fillBar8: boolean;
-  fillBar16: boolean;
   fillVariation: FillVariation;
   scToHat: boolean;
   scToHatAdd: boolean;
