@@ -7,6 +7,7 @@ import {
   ALL_STYLES,
   ASSIGNMENT_MEMORY_TTL_MS,
   BACKUP_CLIP_PREFIX,
+  MAX_REMEMBERED_KEYS,
   ROLE_DONT_USE,
   type DialogConfig,
   type DrumRole,
@@ -25,6 +26,14 @@ export interface ExtraMemoryBinding {
   clipName: string;
   filePaths: string[];
   role: TrackRoleAssignment;
+}
+
+function createSafeDict(): Record<string, RememberedAssignmentEntry> {
+  return Object.create(null) as Record<string, RememberedAssignmentEntry>;
+}
+
+function hasOwn(obj: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
 export function stripBackupPrefix(name: string): string {
@@ -87,6 +96,28 @@ function getSourceKeys(trackName: string, clipName: string, filePath: string): s
   return keys;
 }
 
+function pruneRememberedKeys(
+  rawDict: Record<string, RememberedAssignmentEntry>,
+  now: number,
+): Record<string, RememberedAssignmentEntry> {
+  const freshEntries: Array<[string, RememberedAssignmentEntry]> = [];
+  for (const key of Object.keys(rawDict)) {
+    const entry = rawDict[key];
+    if (entry && now - entry.updatedAt <= ASSIGNMENT_MEMORY_TTL_MS) {
+      freshEntries.push([key, entry]);
+    }
+  }
+
+  freshEntries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+  const limited = freshEntries.slice(0, MAX_REMEMBERED_KEYS);
+
+  const out = createSafeDict();
+  for (const [key, entry] of limited) {
+    out[key] = entry;
+  }
+  return out;
+}
+
 function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -97,7 +128,7 @@ function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | nul
   const style = normalizeStyleValue(obj.style);
   const fillVariation = normalizeFillVariation(obj.fillVariation);
 
-  const byKey: Record<string, RememberedAssignmentEntry> = {};
+  const rawByKey = createSafeDict();
   if (obj.byKey && typeof obj.byKey === "object") {
     for (const [k, v] of Object.entries(obj.byKey as Record<string, unknown>)) {
       if (v && typeof v === "object") {
@@ -106,7 +137,7 @@ function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | nul
           typeof entry.updatedAt === "number" &&
           now - entry.updatedAt <= ASSIGNMENT_MEMORY_TTL_MS
         ) {
-          byKey[k] = {
+          rawByKey[k] = {
             role: normalizeRoleValue(entry.role),
             updatedAt: entry.updatedAt,
           };
@@ -123,14 +154,14 @@ function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | nul
     scToHatAdd: Boolean(obj.scToHatAdd),
     scFromKick: obj.scFromKick === undefined ? true : Boolean(obj.scFromKick),
     scFromSnare: obj.scFromSnare === undefined ? true : Boolean(obj.scFromSnare),
-    byKey,
+    byKey: pruneRememberedKeys(rawByKey, now),
   };
 }
 
 function getStateFilePath(context: ExtensionContext<"1.0.0">): string | null {
   const dir = context.environment.storageDirectory ?? context.environment.tempDirectory;
   if (!dir) return null;
-  return path.join(dir, "dnbmaker_state_v5.json");
+  return path.join(dir, "dnbmaker_state_v6.json");
 }
 
 export async function loadRememberedState(
@@ -163,10 +194,11 @@ export async function saveRememberedState(
 ): Promise<void> {
   const now = Date.now();
   const prev = await loadRememberedState(context);
-  const byKey: Record<string, RememberedAssignmentEntry> = {};
+  const byKey = createSafeDict();
 
   if (prev && prev.byKey) {
-    for (const [k, entry] of Object.entries(prev.byKey)) {
+    for (const k of Object.keys(prev.byKey)) {
+      const entry = prev.byKey[k];
       if (entry && now - entry.updatedAt <= ASSIGNMENT_MEMORY_TTL_MS) {
         byKey[k] = {
           role: normalizeRoleValue(entry.role),
@@ -211,7 +243,7 @@ export async function saveRememberedState(
     scToHatAdd: config.scToHatAdd,
     scFromKick: config.scFromKick,
     scFromSnare: config.scFromSnare,
-    byKey,
+    byKey: pruneRememberedKeys(byKey, now),
   };
 
   inMemoryState = nextState;
@@ -219,11 +251,19 @@ export async function saveRememberedState(
   const statePath = getStateFilePath(context);
   if (!statePath) return;
 
+  const serialized = JSON.stringify(nextState);
+  const tmpPath = `${statePath}.${process.pid}.${now}.tmp`;
   try {
     await fs.mkdir(path.dirname(statePath), { recursive: true });
-    await fs.writeFile(statePath, JSON.stringify(nextState), "utf8");
+    await fs.writeFile(tmpPath, serialized, "utf8");
+    try {
+      await fs.rename(tmpPath, statePath);
+    } catch {
+      await fs.writeFile(statePath, serialized, "utf8");
+      await fs.unlink(tmpPath).catch(() => undefined);
+    }
   } catch {
-    // Keep in-memory state if disk write is unavailable
+    await fs.unlink(tmpPath).catch(() => undefined);
   }
 }
 
@@ -239,6 +279,7 @@ export function lookupRememberedRole(
 
   const keys = getSourceKeys(trackName, clipName, filePath);
   for (const key of keys) {
+    if (!hasOwn(state.byKey, key)) continue;
     const entry = state.byKey[key];
     if (entry && now - entry.updatedAt <= ASSIGNMENT_MEMORY_TTL_MS) {
       return normalizeRoleValue(entry.role);
@@ -248,6 +289,10 @@ export function lookupRememberedRole(
 }
 
 const HAT_FALSE_POSITIVES = new Set([
+  "phat",
+  "phatt",
+  "phatter",
+  "shat",
   "shatter",
   "shattered",
   "that",
@@ -256,6 +301,7 @@ const HAT_FALSE_POSITIVES = new Set([
   "chatter",
   "flat",
   "hatched",
+  "hatchet",
   "hatred",
   "manhattan",
 ]);
@@ -396,10 +442,11 @@ export function detectRoleFromText(
         (t === "tom" || t === "toms" || t.endsWith("tom") || t.endsWith("toms")),
     );
 
+  // Only high/secondary modifiers map to Tom Add; low/floor/mid map to primary Tom
   const hasTomAddModifier =
-    hasPhrase("tom add", "tom 2") ||
-    hasToken("tomadd") ||
-    (hasTomWord && hasToken("add", "2", "low", "high", "hi", "floor", "mid"));
+    hasPhrase("tom add", "tom 2", "high tom", "hi tom", "rack tom") ||
+    hasToken("tomadd", "hightom", "hitom", "racktom") ||
+    (hasTomWord && hasToken("add", "2", "high", "hi", "rack", "small"));
 
   const hasRideWord =
     hasToken("ride", "rides", "ridecym", "ridecymbal") ||
