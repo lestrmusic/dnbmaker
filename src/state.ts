@@ -6,6 +6,7 @@ import {
   ALL_ROLES,
   ALL_STYLES,
   ASSIGNMENT_MEMORY_TTL_MS,
+  BACKUP_CLIP_PREFIX,
   ROLE_DONT_USE,
   type DialogConfig,
   type DrumRole,
@@ -18,6 +19,21 @@ import {
 } from "./types";
 
 let inMemoryState: RememberedUiState | null = null;
+
+export interface ExtraMemoryBinding {
+  trackName: string;
+  clipName: string;
+  filePaths: string[];
+  role: TrackRoleAssignment;
+}
+
+export function stripBackupPrefix(name: string): string {
+  let out = name.trim();
+  while (out.startsWith(BACKUP_CLIP_PREFIX)) {
+    out = out.slice(BACKUP_CLIP_PREFIX.length).trim();
+  }
+  return out;
+}
 
 export function normalizeRoleValue(val: unknown): TrackRoleAssignment {
   if (val === "Ignore" || val === ROLE_DONT_USE) {
@@ -42,6 +58,33 @@ export function normalizeFillVariation(val: unknown): FillVariation {
     return num as FillVariation;
   }
   return 1;
+}
+
+function isGenericTrackName(trackName: string): boolean {
+  const trimmed = trackName.trim();
+  if (!trimmed) return true;
+  return /^(\d+\s*[-.\s]*)?(audio|track|аудио)(\s*\d+)?$/i.test(trimmed);
+}
+
+function getSourceKeys(trackName: string, clipName: string, filePath: string): string[] {
+  const keys: string[] = [];
+  const cleanTrack = trackName.trim().toLowerCase();
+  const cleanClip = stripBackupPrefix(clipName).trim().toLowerCase();
+  const cleanFile = filePath.trim().toLowerCase();
+
+  if (cleanFile) {
+    if (cleanTrack) {
+      keys.push(`file:${cleanFile}|track:${cleanTrack}`);
+    }
+    keys.push(`file:${cleanFile}`);
+  }
+  if (cleanTrack && cleanClip) {
+    keys.push(`track:${cleanTrack}|clip:${cleanClip}`);
+  }
+  if (cleanTrack && !isGenericTrackName(trackName)) {
+    keys.push(`track:${cleanTrack}`);
+  }
+  return keys;
 }
 
 function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | null {
@@ -88,21 +131,10 @@ function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | nul
   };
 }
 
-function getSourceKeys(trackName: string, clipName: string, filePath: string): string[] {
-  const keys: string[] = [];
-  if (filePath) {
-    keys.push(`file:${filePath.toLowerCase()}|track:${trackName.trim().toLowerCase()}`);
-    keys.push(`file:${filePath.toLowerCase()}`);
-  } else {
-    keys.push(`track:${trackName.trim().toLowerCase()}|clip:${clipName.trim().toLowerCase()}`);
-  }
-  return keys;
-}
-
 function getStateFilePath(context: ExtensionContext<"1.0.0">): string | null {
   const dir = context.environment.storageDirectory ?? context.environment.tempDirectory;
   if (!dir) return null;
-  return path.join(dir, "dnbmaker_state_v4.json");
+  return path.join(dir, "dnbmaker_state_v5.json");
 }
 
 export async function loadRememberedState(
@@ -131,6 +163,7 @@ export async function saveRememberedState(
   context: ExtensionContext<"1.0.0">,
   sources: SourceTrackInfo[],
   config: DialogConfig,
+  extraBindings: ExtraMemoryBinding[] = [],
 ): Promise<void> {
   const now = Date.now();
   const prev = await loadRememberedState(context);
@@ -151,9 +184,26 @@ export async function saveRememberedState(
     const src = sources[i]!;
     const role = config.assignments[i];
     if (!role) continue;
-    const keys = getSourceKeys(src.trackName, src.clipName, src.filePath);
+    const keys = getSourceKeys(src.trackName, src.baseClipName || src.clipName, src.filePath);
     for (const key of keys) {
       byKey[key] = { role, updatedAt: now };
+    }
+  }
+
+  for (const extra of extraBindings) {
+    const uniqueFiles = Array.from(new Set(extra.filePaths.filter(Boolean)));
+    if (uniqueFiles.length === 0) {
+      const keys = getSourceKeys(extra.trackName, extra.clipName, "");
+      for (const key of keys) {
+        byKey[key] = { role: extra.role, updatedAt: now };
+      }
+    } else {
+      for (const fp of uniqueFiles) {
+        const keys = getSourceKeys(extra.trackName, extra.clipName, fp);
+        for (const key of keys) {
+          byKey[key] = { role: extra.role, updatedAt: now };
+        }
+      }
     }
   }
 
@@ -204,6 +254,64 @@ export function lookupRememberedRole(
   return null;
 }
 
+const HAT_FALSE_POSITIVES = new Set([
+  "shatter",
+  "shattered",
+  "that",
+  "what",
+  "chat",
+  "chatter",
+  "flat",
+  "hatched",
+  "hatred",
+  "manhattan",
+]);
+
+const TOM_FALSE_POSITIVES = new Set([
+  "custom",
+  "customs",
+  "bottom",
+  "atom",
+  "atomic",
+  "phantom",
+  "stomp",
+  "stomper",
+  "symptom",
+  "automatic",
+  "auto",
+  "tomorrow",
+  "tomato",
+  "stomach",
+  "anatomy",
+  "epitome",
+]);
+
+const RIDE_FALSE_POSITIVES = new Set([
+  "pride",
+  "stride",
+  "bride",
+  "override",
+  "deride",
+  "chloride",
+  "fluoride",
+  "hydride",
+  "nitride",
+  "oxide",
+  "sulfide",
+]);
+
+const GENERATED_ROLE_ORDER: DrumRole[] = [
+  "Snare Ghost",
+  "Hat Add",
+  "Tom Add",
+  "Kick",
+  "Snare",
+  "Hat",
+  "Ride",
+  "Crash",
+  "Tom",
+];
+
 function normalizeSearchTokens(text: string): { normalized: string; tokens: string[] } {
   const normalized = text
     .replace(/([a-z])([A-Z])/g, "$1 $2")
@@ -223,15 +331,6 @@ export function detectRoleFromText(
   fileBaseName: string,
   usedRoles: Set<DrumRole>,
 ): TrackRoleAssignment {
-  const combinedRaw = `${trackName} ${clipName} ${fileBaseName}`;
-  const { normalized, tokens } = normalizeSearchTokens(combinedRaw);
-  const tokenSet = new Set(tokens);
-
-  const hasToken = (...candidates: string[]): boolean =>
-    candidates.some((c) => tokenSet.has(c));
-  const hasPhrase = (...phrases: string[]): boolean =>
-    phrases.some((p) => ` ${normalized} `.includes(` ${p} `));
-
   const tryPick = (primary: DrumRole, secondary?: DrumRole): TrackRoleAssignment => {
     if (!usedRoles.has(primary)) {
       usedRoles.add(primary);
@@ -244,56 +343,129 @@ export function detectRoleFromText(
     return ROLE_DONT_USE;
   };
 
-  if (hasToken("ghost", "ghosts") || hasPhrase("snare ghost", "ghost snare")) {
+  // Instant match for tracks previously named by this extension (e.g., "Hat Add-ROLLING")
+  const trimmedTrackLower = trackName.trim().toLowerCase();
+  for (const role of GENERATED_ROLE_ORDER) {
+    const roleLower = role.toLowerCase();
+    if (trimmedTrackLower === roleLower || trimmedTrackLower.startsWith(`${roleLower}-`)) {
+      return tryPick(role);
+    }
+  }
+
+  const cleanClip = stripBackupPrefix(clipName);
+  const combinedRaw = `${trackName} ${cleanClip} ${fileBaseName}`;
+  const { normalized, tokens } = normalizeSearchTokens(combinedRaw);
+  const tokenSet = new Set(tokens);
+
+  const hasToken = (...candidates: string[]): boolean =>
+    candidates.some((c) => tokenSet.has(c));
+  const hasPhrase = (...phrases: string[]): boolean =>
+    phrases.some((p) => ` ${normalized} `.includes(` ${p} `));
+
+  const hasKickWord =
+    hasToken("kick", "kicks", "kik", "bd", "kickdrum", "bassdrum") ||
+    hasPhrase("bass drum") ||
+    tokens.some((t) => t.includes("kick") || t.endsWith("kik"));
+
+  const hasSnareWord =
+    hasToken("snare", "snares", "snr", "sd", "clap", "claps") ||
+    tokens.some((t) => t.includes("snare") || t.includes("clap"));
+
+  const hasGhostWord =
+    hasToken("ghost", "ghosts", "snareghost", "ghostsnare", "ghostsnr") ||
+    hasPhrase("snare ghost", "ghost snare", "ghost hit") ||
+    tokens.some((t) => t.includes("ghost"));
+
+  const hasHatWord =
+    hasToken("hat", "hats", "hihat", "hihats", "hh", "ch", "oh", "shaker", "shakers") ||
+    hasPhrase("hi hat", "closed hat", "open hat") ||
+    tokens.some((t) => t.includes("hat") && !HAT_FALSE_POSITIVES.has(t));
+
+  const hasHatAddModifier =
+    hasPhrase(
+      "hat add",
+      "hihat add",
+      "hi hat add",
+      "open hat",
+      "open hihat",
+      "open hi hat",
+      "hat 2",
+      "hihat 2",
+    ) ||
+    hasToken("openhat", "openhihat", "oh", "hatadd", "hihatadd") ||
+    (hasHatWord && hasToken("add", "open", "oh", "2", "alt"));
+
+  const hasTomWord =
+    hasToken("tom", "toms", "floortom", "lowtom", "hightom", "midtom", "racktom") ||
+    tokens.some(
+      (t) =>
+        !TOM_FALSE_POSITIVES.has(t) &&
+        (t === "tom" || t === "toms" || t.endsWith("tom") || t.endsWith("toms")),
+    );
+
+  const hasTomAddModifier =
+    hasPhrase("tom add", "tom 2") ||
+    hasToken("tomadd") ||
+    (hasTomWord && hasToken("add", "2", "low", "high", "hi", "floor", "mid"));
+
+  const hasRideWord =
+    hasToken("ride", "rides", "ridecym", "ridecymbal") ||
+    hasPhrase("ride cymbal") ||
+    tokens.some((t) => t.includes("ride") && !RIDE_FALSE_POSITIVES.has(t));
+
+  const hasCrashWord =
+    hasToken("crash", "crashes", "cymbal", "cymbals", "cym", "crashcym", "crashcymbal") ||
+    tokens.some((t) => t.includes("crash") || t.includes("cymbal"));
+
+  const hasPercWord = hasToken(
+    "perc",
+    "percs",
+    "percussion",
+    "fill",
+    "fills",
+    "bongo",
+    "bongos",
+    "conga",
+    "congas",
+    "rim",
+    "rimshot",
+    "woodblock",
+    "clave",
+    "tamb",
+    "tambourine",
+  );
+
+  // Compound & specific roles first
+  if (hasGhostWord) {
     return tryPick("Snare Ghost");
   }
-
-  if (
-    hasPhrase("hat add", "hihat add", "hi hat add", "open hat", "open hihat", "open hi hat") ||
-    (hasToken("hat", "hats", "hihat", "hihats", "hh") && hasToken("add", "open", "oh", "2")) ||
-    hasToken("openhat", "oh")
-  ) {
-    return tryPick("Hat Add");
+  if (hasHatAddModifier) {
+    return tryPick("Hat Add", "Hat");
   }
-
-  if (
-    hasPhrase("tom add") ||
-    (hasToken("tom", "toms") && hasToken("add", "2", "low", "high", "hi"))
-  ) {
+  if (hasTomAddModifier) {
     return tryPick("Tom Add", "Tom");
   }
 
-  if (
-    hasToken("kick", "kicks", "kik", "bd", "kickdrum", "bassdrum") ||
-    hasPhrase("bass drum")
-  ) {
+  // Primary core drum roles
+  if (hasKickWord) {
     return tryPick("Kick");
   }
-
-  if (hasToken("snare", "snares", "snr", "sd", "clap", "claps")) {
+  if (hasSnareWord) {
     return tryPick("Snare", "Snare Ghost");
   }
-
-  if (
-    hasToken("hat", "hats", "hihat", "hihats", "hh", "ch", "closedhat") ||
-    hasPhrase("hi hat", "closed hat")
-  ) {
+  if (hasHatWord) {
     return tryPick("Hat", "Hat Add");
   }
-
-  if (hasToken("ride", "rides")) {
+  if (hasRideWord) {
     return tryPick("Ride");
   }
-
-  if (hasToken("crash", "crashes", "cymbal", "cymbals")) {
+  if (hasCrashWord) {
     return tryPick("Crash");
   }
-
-  if (hasToken("tom", "toms")) {
+  if (hasTomWord) {
     return tryPick("Tom", "Tom Add");
   }
-
-  if (hasToken("perc", "percussion", "fill", "bongo", "conga", "rim", "rimshot")) {
+  if (hasPercWord) {
     return tryPick("Tom Add", "Tom");
   }
 
