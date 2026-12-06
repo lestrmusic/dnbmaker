@@ -1,7 +1,9 @@
 import type { ExtensionContext } from "@ableton-extensions/sdk";
-import { normalizeRoleValue } from "./state";
+import { normalizeFillVariation, normalizeRoleValue, normalizeStyleValue } from "./state";
 import {
+  ALL_FILL_VARIATIONS,
   ALL_ROLES,
+  ALL_STYLES,
   ERROR_DIALOG_HEIGHT,
   ERROR_DIALOG_WIDTH,
   ROLE_DONT_USE,
@@ -22,30 +24,6 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-const GRAIN_SCRIPT = `
-  (function renderGrain() {
-    var c = document.createElement("canvas");
-    c.width = 180;
-    c.height = 180;
-    var ctx = c.getContext("2d");
-    if (!ctx) return;
-    var img = ctx.createImageData(c.width, c.height);
-    var d = img.data;
-    for (var i = 0; i < d.length; i += 4) {
-      var v = (Math.random() * 255) | 0;
-      d[i] = v;
-      d[i + 1] = v;
-      d[i + 2] = v;
-      d[i + 3] = 34;
-    }
-    ctx.putImageData(img, 0, 0);
-    var layer = document.getElementById("grainLayer");
-    if (layer) {
-      layer.style.backgroundImage = "url(" + c.toDataURL("image/png") + ")";
-    }
-  })();
-`;
-
 export function buildDialogUrl(
   sources: SourceTrackInfo[],
   savedState: RememberedUiState | null,
@@ -60,6 +38,16 @@ export function buildDialogUrl(
   const initialScToHatAdd: boolean = savedState ? savedState.scToHatAdd : false;
   const initialScFromKick: boolean = savedState ? savedState.scFromKick : true;
   const initialScFromSnare: boolean = savedState ? savedState.scFromSnare : true;
+
+  const styleButtonsHtml = ALL_STYLES.map(
+    (style) =>
+      `<button type="button" class="pill-btn" data-style="${escapeHtml(style)}">${escapeHtml(style)}</button>`,
+  ).join("");
+
+  const fillButtonsHtml = ALL_FILL_VARIATIONS.map(
+    (num) =>
+      `<button type="button" class="pill-btn" data-fill="${num}">Fill ${num}</button>`,
+  ).join("");
 
   const roleOptionsHtml = (selected: TrackRoleAssignment): string => {
     const allChoices: TrackRoleAssignment[] = [...ALL_ROLES, ROLE_DONT_USE];
@@ -106,41 +94,22 @@ export function buildDialogUrl(
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background-color: #2b060c;
-    background-image:
-      radial-gradient(ellipse 98% 42% at 20% 26%, rgba(255, 146, 36, 0.9) 0%, rgba(235, 50, 18, 0.62) 40%, rgba(160, 12, 22, 0) 76%),
-      radial-gradient(ellipse 88% 48% at 74% 46%, rgba(232, 32, 20, 0.76) 0%, rgba(155, 10, 22, 0.36) 52%, rgba(44, 6, 12, 0) 82%),
-      linear-gradient(156deg, #b81116 0%, #c81b14 24%, #6a0914 62%, #26050b 100%);
-    color: #fff3eb;
+    background: #2c353c;
+    color: #e6edf2;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     font-size: 13px;
-    position: relative;
-  }
-
-  .grain-layer {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: 0;
-    opacity: 0.78;
-    mix-blend-mode: overlay;
-    background-repeat: repeat;
   }
 
   .app {
-    position: relative;
-    z-index: 1;
     display: flex;
     flex-direction: column;
     height: 100%;
   }
 
   .topbar {
-    height: 35px;
-    background: rgba(18, 6, 9, 0.74);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border-bottom: 1px solid rgba(255, 188, 138, 0.22);
+    height: 34px;
+    background: #232b31;
+    border-bottom: 1px solid #3b464f;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -149,10 +118,9 @@ export function buildDialogUrl(
 
   .topbar-title {
     font-size: 14px;
-    font-weight: 700;
-    letter-spacing: 0.5px;
-    color: #fff6f0;
-    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    color: #ecf2f6;
   }
 
   .content {
@@ -161,77 +129,78 @@ export function buildDialogUrl(
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 9px;
+    gap: 8px;
     min-height: 0;
   }
 
   .top-controls {
     display: grid;
-    grid-template-columns: 1.55fr 1fr;
+    grid-template-columns: 3.15fr 1fr;
     gap: 10px;
   }
 
   fieldset.group {
-    border: 1px solid rgba(255, 194, 150, 0.28);
-    border-radius: 7px;
-    padding: 7px 10px 9px 10px;
+    border: 1px solid #7d8991;
+    border-radius: 6px;
+    padding: 7px 9px 8px 9px;
     min-width: 0;
-    background: rgba(19, 6, 9, 0.68);
-    backdrop-filter: blur(9px);
-    -webkit-backdrop-filter: blur(9px);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
   }
 
   fieldset.group legend {
     margin: 0 auto;
-    padding: 1px 8px;
+    padding: 0 7px;
     text-align: center;
-    font-size: 11.2px;
-    font-weight: 700;
-    color: #ffe3ce;
-    letter-spacing: 0.45px;
-    background: rgba(24, 7, 11, 0.85);
-    border: 1px solid rgba(255, 186, 138, 0.22);
-    border-radius: 4px;
+    font-size: 11.5px;
+    color: #dce4ea;
+    letter-spacing: 0.25px;
   }
 
-  .pill-row {
+  .style-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+  }
+
+  .length-col {
     display: flex;
-    gap: 6px;
+    flex-direction: column;
+    gap: 5px;
   }
 
   .pill-btn {
-    flex: 1;
-    height: 27px;
+    width: 100%;
+    height: 26px;
     border-radius: 4px;
-    border: 1px solid rgba(255, 196, 154, 0.25);
-    background: rgba(255, 255, 255, 0.06);
-    color: #f3d7c6;
-    font-size: 11.5px;
+    border: 1px solid #7d8991;
+    background: #252d33;
+    color: #cfd8df;
+    font-size: 10.6px;
     font-weight: 600;
-    letter-spacing: 0.25px;
+    letter-spacing: 0.15px;
     cursor: pointer;
-    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+    padding: 0 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   }
 
   .pill-btn:hover {
-    background: rgba(255, 138, 61, 0.2);
-    border-color: rgba(255, 178, 120, 0.5);
+    background: #313c45;
   }
 
   .pill-btn.active {
-    background: linear-gradient(135deg, rgba(255, 112, 34, 0.92), rgba(217, 34, 34, 0.92));
-    border-color: #ffb97a;
+    background: #2f4450;
+    border-color: #59b4d9;
     color: #ffffff;
-    box-shadow: 0 0 10px rgba(255, 100, 32, 0.38);
   }
 
   .tracks-fieldset {
     flex: 1;
     display: flex;
     flex-direction: column;
-    min-height: 145px;
-    max-height: 225px;
+    min-height: 130px;
+    max-height: 205px;
   }
 
   .tracks-list {
@@ -248,12 +217,12 @@ export function buildDialogUrl(
   }
 
   .tracks-list::-webkit-scrollbar-track {
-    background: rgba(16, 4, 7, 0.55);
+    background: #232b31;
     border-radius: 3px;
   }
 
   .tracks-list::-webkit-scrollbar-thumb {
-    background: rgba(255, 142, 76, 0.45);
+    background: #5c6a75;
     border-radius: 3px;
   }
 
@@ -264,8 +233,8 @@ export function buildDialogUrl(
     gap: 10px;
     padding: 5px 8px;
     border-radius: 5px;
-    background: rgba(28, 9, 13, 0.72);
-    border: 1px solid rgba(255, 188, 144, 0.16);
+    background: #252d33;
+    border: 1px solid #3c4750;
   }
 
   .track-info {
@@ -276,7 +245,7 @@ export function buildDialogUrl(
   .track-name {
     font-size: 12.2px;
     font-weight: 600;
-    color: #fff4ec;
+    color: #e6edf2;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -284,19 +253,19 @@ export function buildDialogUrl(
 
   .clip-name {
     font-size: 10.8px;
-    color: #d6ada0;
+    color: #96a3ac;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .role-select {
-    width: 132px;
+    width: 136px;
     height: 26px;
     border-radius: 4px;
-    border: 1px solid rgba(255, 188, 142, 0.34);
-    background: #1b080c;
-    color: #fff3eb;
+    border: 1px solid #7d8991;
+    background: #1f262c;
+    color: #eef3f7;
     font-family: inherit;
     font-size: 12px;
     padding: 0 6px;
@@ -305,26 +274,21 @@ export function buildDialogUrl(
     flex-shrink: 0;
   }
 
-  .role-select option {
-    background: #1b080c;
-    color: #fff3eb;
-  }
-
   .role-select:focus {
-    border-color: #ff9c4a;
+    border-color: #59b4d9;
   }
 
   .empty-tracks {
     margin: auto;
     text-align: center;
     font-size: 12.2px;
-    color: #ffc57a;
+    color: #e3b256;
     padding: 16px 8px;
   }
 
   .bottom-controls {
     display: grid;
-    grid-template-columns: 1.05fr 1.25fr;
+    grid-template-columns: 1.15fr 1.15fr;
     gap: 10px;
   }
 
@@ -342,9 +306,9 @@ export function buildDialogUrl(
 
   .sub-label {
     font-size: 10.8px;
-    font-weight: 700;
-    color: #ffbe8f;
-    letter-spacing: 0.35px;
+    font-weight: 600;
+    color: #9bb0be;
+    letter-spacing: 0.3px;
     padding: 0 5px;
     margin-bottom: 3px;
   }
@@ -352,7 +316,7 @@ export function buildDialogUrl(
   .sub-section + .sub-section {
     margin-top: 6px;
     padding-top: 5px;
-    border-top: 1px solid rgba(255, 188, 144, 0.18);
+    border-top: 1px solid #44505a;
   }
 
   .check-row {
@@ -366,42 +330,41 @@ export function buildDialogUrl(
   }
 
   .check-row:hover:not(.disabled) {
-    background: rgba(255, 150, 82, 0.12);
+    background: rgba(255, 255, 255, 0.05);
   }
 
   .check-row.disabled {
-    opacity: 0.38;
+    opacity: 0.4;
     cursor: default;
   }
 
   .checkbox {
     width: 16px;
     height: 16px;
-    border: 1.5px solid rgba(255, 194, 150, 0.48);
+    border: 1.5px solid #8a969e;
     border-radius: 4px;
-    background: rgba(22, 6, 10, 0.75);
+    background: #252d33;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    transition: border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+    transition: border-color 0.12s ease, background 0.12s ease;
   }
 
   .checkbox svg {
     width: 10px;
     height: 10px;
     opacity: 0;
-    stroke: #1b0609;
-    stroke-width: 2.9;
+    stroke: #1b2227;
+    stroke-width: 2.8;
     stroke-linecap: round;
     stroke-linejoin: round;
     fill: none;
   }
 
   .check-row.checked .checkbox {
-    background: linear-gradient(135deg, #ff9c42, #ff4d2e);
-    border-color: #ffd09c;
-    box-shadow: 0 0 8px rgba(255, 106, 40, 0.4);
+    background: #59b4d9;
+    border-color: #59b4d9;
   }
 
   .check-row.checked .checkbox svg {
@@ -410,35 +373,49 @@ export function buildDialogUrl(
 
   .check-label {
     font-size: 12px;
-    color: #fff3eb;
+    color: #e6edf2;
     font-weight: 500;
     white-space: nowrap;
   }
 
-  .fill-var-row {
-    display: flex;
-    gap: 5px;
-    margin-top: 12px;
+  .fill-var-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    margin-top: 10px;
   }
 
-  .fill-var-row .pill-btn {
-    height: 25px;
-    font-size: 11px;
+  .fill-var-grid .pill-btn {
+    height: 24px;
+    font-size: 10.6px;
   }
 
   .sc-callout {
     margin-top: 8px;
     padding: 5px 7px;
     border-radius: 4px;
-    border: 1px solid rgba(255, 156, 78, 0.62);
-    background: linear-gradient(90deg, rgba(255, 118, 36, 0.28), rgba(214, 28, 36, 0.3));
-    color: #ffe2c6;
+    border: 1px solid #59b4d9;
+    background: #263944;
+    color: #cfeefb;
     font-size: 9.8px;
     font-weight: 700;
     letter-spacing: 0.45px;
     text-align: center;
     line-height: 1.25;
-    box-shadow: inset 0 0 8px rgba(255, 128, 48, 0.16);
+  }
+
+  .undo-notice {
+    border: 1px solid #7d8991;
+    border-left: 3px solid #e3b256;
+    border-radius: 5px;
+    background: #232b31;
+    padding: 6px 10px;
+    color: #e8dec5;
+    font-size: 10.3px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    text-align: center;
+    line-height: 1.35;
   }
 
   .actions {
@@ -451,40 +428,34 @@ export function buildDialogUrl(
 
   .btn {
     flex: 1;
-    height: 32px;
+    height: 31px;
     border-radius: 5px;
-    border: 1px solid rgba(255, 196, 154, 0.34);
-    background: rgba(22, 6, 10, 0.78);
-    color: #fff3eb;
-    font-size: 12.5px;
-    font-weight: 700;
-    letter-spacing: 0.3px;
+    border: 1px solid #8a969e;
+    background: #2c353c;
+    color: #eef3f7;
+    font-size: 12.4px;
+    font-weight: 600;
     cursor: pointer;
-    transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease, box-shadow 0.12s ease;
+    transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
   }
 
   .btn:hover:not(:disabled) {
-    background: rgba(48, 14, 20, 0.88);
-    border-color: rgba(255, 196, 154, 0.6);
+    background: #37434d;
   }
 
   .btn-primary {
-    border-color: #ffbe82;
-    background: linear-gradient(135deg, #ff7c29, #d61f24);
-    color: #ffffff;
-    box-shadow: 0 3px 14px rgba(255, 86, 30, 0.4);
+    border-color: #59b4d9;
+    background: #2f4450;
   }
 
   .btn-primary:hover:not(:disabled) {
-    background: linear-gradient(135deg, #ff903d, #e82c2c);
-    border-color: #ffd7ae;
-    box-shadow: 0 4px 16px rgba(255, 108, 38, 0.55);
+    background: #395564;
+    border-color: #74c5e6;
   }
 
   .btn:disabled {
-    opacity: 0.4;
+    opacity: 0.42;
     cursor: default;
-    box-shadow: none;
   }
 
   .footer {
@@ -493,12 +464,11 @@ export function buildDialogUrl(
     justify-content: center;
     gap: 7px;
     padding-top: 2px;
-    color: rgba(255, 224, 204, 0.78);
-    font-size: 13px;
-    letter-spacing: 0.25px;
+    color: #96a3ac;
+    font-size: 13.2px;
+    letter-spacing: 0.2px;
     pointer-events: none;
     cursor: default;
-    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
   }
 
   .footer svg {
@@ -509,7 +479,6 @@ export function buildDialogUrl(
 </style>
 </head>
 <body>
-  <div class="grain-layer" id="grainLayer"></div>
   <div class="app">
     <div class="topbar">
       <div class="topbar-title">D&amp;B Pattern Generator</div>
@@ -519,16 +488,14 @@ export function buildDialogUrl(
       <div class="top-controls">
         <fieldset class="group">
           <legend>Style</legend>
-          <div class="pill-row" id="styleRow">
-            <button type="button" class="pill-btn" data-style="ROLLING">ROLLING</button>
-            <button type="button" class="pill-btn" data-style="STANDARD">STANDARD</button>
-            <button type="button" class="pill-btn" data-style="STRAIGHT">STRAIGHT</button>
+          <div class="style-grid" id="styleRow">
+            ${styleButtonsHtml}
           </div>
         </fieldset>
 
         <fieldset class="group">
           <legend>Length</legend>
-          <div class="pill-row" id="lengthRow">
+          <div class="length-col" id="lengthRow">
             <button type="button" class="pill-btn" data-bars="8">8 bars</button>
             <button type="button" class="pill-btn" data-bars="16">16 bars</button>
           </div>
@@ -559,10 +526,8 @@ export function buildDialogUrl(
               <span class="check-label">End of 16th bar</span>
             </div>
           </div>
-          <div class="fill-var-row" id="fillVarRow">
-            <button type="button" class="pill-btn" data-fill="1">Fill 1</button>
-            <button type="button" class="pill-btn" data-fill="2">Fill 2</button>
-            <button type="button" class="pill-btn" data-fill="3">Fill 3</button>
+          <div class="fill-var-grid" id="fillVarRow">
+            ${fillButtonsHtml}
           </div>
         </fieldset>
 
@@ -606,6 +571,8 @@ export function buildDialogUrl(
         </fieldset>
       </div>
 
+      <div class="undo-notice">USE &quot;UNDO HISTORY&quot; FOR CORRECT UN-DO FUNCTION - CLICK RIGHT UNDER LAST &quot;CUSTOM ACTION&quot;</div>
+
       <div class="actions">
         <button type="button" class="btn btn-primary" id="generateBtn"${hasSources ? "" : " disabled"}>Generate</button>
         <button type="button" class="btn" id="cancelBtn">Cancel</button>
@@ -633,10 +600,20 @@ export function buildDialogUrl(
   </div>
 
   <script>
-    ${GRAIN_SCRIPT}
     (function () {
       var hasSources = ${hasSources ? "true" : "false"};
       var DONT_USE_VALUE = ${JSON.stringify(ROLE_DONT_USE)};
+      var DEFAULT_FILL_BY_STYLE = {
+        "ROLLING": 1,
+        "STANDARD": 2,
+        "STRAIGHT": 3,
+        "STEPPER": 4,
+        "NEURO": 5,
+        "JUNGLE": 6,
+        "HALFTIME": 7,
+        "DEEP MINIMAL": 8
+      };
+
       var state = {
         style: ${JSON.stringify(initialStyle)},
         bars: ${initialBars},
@@ -731,9 +708,7 @@ export function buildDialogUrl(
       styleBtns.forEach(function (btn) {
         btn.addEventListener("click", function () {
           state.style = btn.getAttribute("data-style");
-          if (state.style === "ROLLING") state.fillVariation = 1;
-          else if (state.style === "STANDARD") state.fillVariation = 2;
-          else if (state.style === "STRAIGHT") state.fillVariation = 3;
+          state.fillVariation = DEFAULT_FILL_BY_STYLE[state.style] || 1;
           syncUi();
         });
       });
@@ -846,45 +821,35 @@ function buildErrorDialogUrl(message: string): string {
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
   html, body {
     width: 100%; height: 100%; overflow: hidden;
-    background-color: #2b060c;
-    background-image:
-      radial-gradient(ellipse 98% 48% at 22% 28%, rgba(255, 138, 36, 0.8) 0%, rgba(220, 42, 18, 0.5) 45%, rgba(150, 10, 20, 0) 78%),
-      linear-gradient(156deg, #9a0e14 0%, #5e0812 58%, #24050a 100%);
-    color: #fff3eb;
+    background: #2c353c; color: #e6edf2;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     font-size: 13px;
-    position: relative;
   }
-  .grain-layer {
-    position: fixed; inset: 0; pointer-events: none; z-index: 0;
-    opacity: 0.72; mix-blend-mode: overlay; background-repeat: repeat;
-  }
-  .app { position: relative; z-index: 1; display: flex; flex-direction: column; height: 100%; }
+  .app { display: flex; flex-direction: column; height: 100%; }
   .topbar {
-    height: 34px; background: rgba(18, 6, 9, 0.76); border-bottom: 1px solid rgba(255, 188, 138, 0.24);
+    height: 34px; background: #232b31; border-bottom: 1px solid #3b464f;
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   }
-  .topbar-title { font-size: 14px; font-weight: 700; color: #ffb38a; }
+  .topbar-title { font-size: 14px; font-weight: 600; color: #e37b74; }
   .content {
     flex: 1; padding: 14px 16px; display: flex; flex-direction: column;
     justify-content: space-between; gap: 12px;
   }
   .error-box {
-    border: 1px solid rgba(255, 152, 92, 0.5); border-radius: 7px; background: rgba(20, 5, 8, 0.78);
+    border: 1.5px solid #cf6760; border-radius: 7px; background: #362829;
     padding: 10px 13px; font-size: 12.4px; line-height: 1.44;
-    color: #fff1e8; text-align: center; overflow-wrap: anywhere;
+    color: #f4e8e7; text-align: center; overflow-wrap: anywhere;
   }
   .actions { display: flex; justify-content: center; }
   .btn {
-    width: 112px; height: 30px; border-radius: 5px;
-    border: 1px solid #ffbe82; background: linear-gradient(135deg, #ff7c29, #d61f24);
-    color: #ffffff; font-size: 12.2px; font-weight: 700; cursor: pointer;
+    width: 110px; height: 30px; border-radius: 5px;
+    border: 1px solid #59b4d9; background: #2f4450; color: #eef3f7;
+    font-size: 12.2px; font-weight: 600; cursor: pointer;
   }
-  .btn:hover { background: linear-gradient(135deg, #ff903d, #e82c2c); border-color: #ffd7ae; }
+  .btn:hover { background: #395564; border-color: #74c5e6; }
 </style>
 </head>
 <body>
-  <div class="grain-layer" id="grainLayer"></div>
   <div class="app">
     <div class="topbar"><div class="topbar-title">D&amp;B Pattern Generator — Error</div></div>
     <div class="content">
@@ -893,7 +858,6 @@ function buildErrorDialogUrl(message: string): string {
     </div>
   </div>
   <script>
-    ${GRAIN_SCRIPT}
     (function () {
       function closeDialog() {
         var msg = { method: "close_and_send", params: ["ok"] };
@@ -937,11 +901,9 @@ export function parseDialogConfig(raw: string, expectedTrackCount: number): Dial
     const parsed = JSON.parse(raw) as Partial<DialogConfig>;
     if (!parsed || typeof parsed !== "object") return null;
 
-    const style: StyleName =
-      parsed.style === "STANDARD" || parsed.style === "STRAIGHT" ? parsed.style : "ROLLING";
+    const style = normalizeStyleValue(parsed.style);
     const bars: 8 | 16 = parsed.bars === 8 ? 8 : 16;
-    const fillVariation: FillVariation =
-      parsed.fillVariation === 2 || parsed.fillVariation === 3 ? parsed.fillVariation : 1;
+    const fillVariation = normalizeFillVariation(parsed.fillVariation);
 
     const rawAssignments = Array.isArray(parsed.assignments) ? parsed.assignments : [];
     const assignments: TrackRoleAssignment[] = [];
