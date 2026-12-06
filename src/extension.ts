@@ -24,8 +24,10 @@ import {
   DIALOG_HEIGHT,
   DIALOG_WIDTH,
   EPS,
+  FILL_BAR_INDEX,
   PALETTE_COLORS,
   ROLE_DONT_USE,
+  TOTAL_BARS,
   type DialogConfig,
   type DrumRole,
   type PatternEvent,
@@ -50,11 +52,8 @@ async function generatePattern(
   sources: SourceTrackInfo[],
   config: DialogConfig,
 ): Promise<void> {
-  const fillBars = new Set<number>();
-  if (config.fillBar8) fillBars.add(7);
-  if (config.bars === 16 && config.fillBar16) fillBars.add(15);
-
-  const totalBeats = config.bars * 4;
+  const fillBars = new Set<number>([FILL_BAR_INDEX]);
+  const totalBeats = TOTAL_BARS * 4;
   const tempo = context.application.song.tempo;
   const batchColor = PALETTE_COLORS[Math.floor(Math.random() * PALETTE_COLORS.length)]!;
 
@@ -66,7 +65,7 @@ async function generatePattern(
     config.scFromKick && hasAssignedKick
       ? buildRolePattern(
           config.style,
-          config.bars,
+          TOTAL_BARS,
           fillBars,
           config.fillVariation,
           "Kick",
@@ -83,7 +82,7 @@ async function generatePattern(
     config.scFromSnare && hasAssignedSnare
       ? buildRolePattern(
           config.style,
-          config.bars,
+          TOTAL_BARS,
           fillBars,
           config.fillVariation,
           "Snare",
@@ -119,7 +118,7 @@ async function generatePattern(
     const source = sources[i]!;
     const events = buildRolePattern(
       config.style,
-      config.bars,
+      TOTAL_BARS,
       fillBars,
       config.fillVariation,
       role,
@@ -160,7 +159,7 @@ async function generatePattern(
   let postMemoryBindings: ExtraMemoryBinding[] = [];
 
   await context.ui.withinProgressDialog(
-    `D&B Pattern Generator: ${config.style} (${config.bars} bars)`,
+    `D&B Pattern Generator: ${config.style} (${TOTAL_BARS} bars)`,
     { progress: 0 },
     async (update, abortSignal) => {
       const tempFilesToClean: string[] = [];
@@ -170,7 +169,8 @@ async function generatePattern(
       let committed = false;
 
       try {
-        // Stage 1: Prepare clean pre-FX source WAV and variants before modifying tracks
+        // Stage 1: Always render each source clip fresh via renderPreFxAudio so clip fades,
+        // pitch (Transpose/Detune), clip gain, reverse, warp & boundaries on [BAK] clips apply.
         for (let pIdx = 0; pIdx < plans.length; pIdx++) {
           if (abortSignal.aborted) return;
 
@@ -178,21 +178,9 @@ async function generatePattern(
           const progress = Math.round((pIdx / plans.length) * 45);
           await update(`Preparing audio: ${plan.outputTrackName}`, progress);
 
-          const canReuseBackupDirectly =
-            plan.source.isFromBackup && plan.origFilePath.toLowerCase().endsWith(".wav");
-
           let renderedSourceWav: Buffer | null = null;
           const loadPreFxWav = async (): Promise<Buffer> => {
             if (renderedSourceWav) return renderedSourceWav;
-
-            if (canReuseBackupDirectly) {
-              try {
-                renderedSourceWav = await fs.readFile(plan.origFilePath);
-                return renderedSourceWav;
-              } catch {
-                // Fallback to renderPreFxAudio below
-              }
-            }
 
             const wasMuted = plan.source.clip.muted;
             if (wasMuted) {
@@ -228,31 +216,27 @@ async function generatePattern(
             return renderedSourceWav;
           };
 
-          // Ensure full untouched 0 dB WAV is available for the muted tail backup clip
+          // Fresh full 0 dB WAV shared by the muted tail [BAK] clip and any untrimmed 0 dB hits
           const backupCacheKey = `${pIdx}|full|0.0|nf`;
-          if (canReuseBackupDirectly) {
-            plan.backupFilePath = plan.origFilePath;
-          } else {
-            if (!stagedVariants.has(backupCacheKey)) {
-              const wavBuf = await loadPreFxWav();
-              if (abortSignal.aborted) return;
+          if (!stagedVariants.has(backupCacheKey)) {
+            const wavBuf = await loadPreFxWav();
+            if (abortSignal.aborted) return;
 
-              const cleanBackupWav = processWavBuffer(wavBuf, {
-                targetDurationSec: undefined,
-                gainDb: 0,
-                applyFadeOut3ms: false,
-              });
+            const cleanBackupWav = processWavBuffer(wavBuf, {
+              targetDurationSec: undefined,
+              gainDb: 0,
+              applyFadeOut3ms: false,
+            });
 
-              const tempDir = context.environment.tempDirectory ?? path.dirname(plan.origFilePath);
-              const outName = `${sanitizeFileName(plan.baseClipName)}_dnb_bak_${Date.now()}_${stagedVariants.size}.wav`;
-              const outPath = path.join(tempDir, outName);
+            const tempDir = context.environment.tempDirectory ?? path.dirname(plan.origFilePath);
+            const outName = `${sanitizeFileName(plan.baseClipName)}_dnb_bak_${Date.now()}_${stagedVariants.size}.wav`;
+            const outPath = path.join(tempDir, outName);
 
-              await fs.writeFile(outPath, cleanBackupWav);
-              tempFilesToClean.push(outPath);
-              stagedVariants.set(backupCacheKey, outPath);
-            }
-            plan.backupFilePath = backupCacheKey;
+            await fs.writeFile(outPath, cleanBackupWav);
+            tempFilesToClean.push(outPath);
+            stagedVariants.set(backupCacheKey, outPath);
           }
+          plan.backupFilePath = backupCacheKey;
 
           for (let eIdx = 0; eIdx < plan.events.length; eIdx++) {
             if (abortSignal.aborted) return;
@@ -266,16 +250,6 @@ async function generatePattern(
 
             const isTrimmed = plan.origDuration > maxAllowedBeats + EPS;
             const finalDuration = isTrimmed ? maxAllowedBeats : plan.origDuration;
-
-            if (canReuseBackupDirectly && !isTrimmed && Math.abs(ev.gainDb) <= EPS) {
-              plan.placements.push({
-                startTime: ev.startTime,
-                duration: finalDuration,
-                filePath: plan.origFilePath,
-                name: plan.baseClipName,
-              });
-              continue;
-            }
 
             const trimKey = isTrimmed ? finalDuration.toFixed(4) : "full";
             const gainKey = ev.gainDb.toFixed(1);
@@ -342,8 +316,8 @@ async function generatePattern(
           }
         }
 
-        // Stage 3: Replace overlapping clips in [0, totalBeats) and old [BAK] clips on the SAME
-        // tracks, place the generated pattern (Warp OFF), and keep a muted [BAK] clip at the tail.
+        // Stage 3: Replace overlapping clips in [0, 64) and old [BAK] clips on the SAME tracks,
+        // place the 16-bar pattern (Warp OFF), and keep a fresh muted [BAK] clip at bar 17.
         for (let i = 0; i < plans.length; i++) {
           if (abortSignal.aborted) return;
 
@@ -477,7 +451,7 @@ export function activate(activation: ActivationContext): void {
       const pending: PendingSource[] = [];
       const usedRoles = new Set<DrumRole>();
 
-      // Pass 1: Locate source clip (prefer untouched [BAK] clip when regenerating over a pattern)
+      // Pass 1: Locate source clip (prefer [BAK] clip when regenerating over a pattern)
       // and restore all remembered roles first so auto-detect never steals them.
       for (const track of orderedSelectedTracks) {
         const allValidAudioClips = track.arrangementClips
