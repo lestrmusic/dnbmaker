@@ -24,6 +24,15 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function safeJsonForScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 export function buildDialogUrl(
   sources: SourceTrackInfo[],
   savedState: RememberedUiState | null,
@@ -62,7 +71,10 @@ export function buildDialogUrl(
           (src) => `
           <div class="track-row">
             <div class="track-info">
-              <div class="track-name" title="${escapeHtml(src.trackName)}">${escapeHtml(src.trackName)}</div>
+              <div class="track-top">
+                <div class="track-name" title="${escapeHtml(src.trackName)}">${escapeHtml(src.trackName)}</div>
+                <span class="src-badge">${escapeHtml(src.sourceBarLabel)}</span>
+              </div>
               <div class="clip-name" title="${escapeHtml(src.baseClipName || src.fileBaseName)}">${escapeHtml(src.baseClipName || src.fileBaseName || "Audio Clip")}</div>
             </div>
             <select class="role-select" data-track-idx="${src.index}">
@@ -71,7 +83,7 @@ export function buildDialogUrl(
           </div>`,
         )
         .join("")
-    : `<div class="empty-tracks">Select at least one Audio Track containing an active one-shot clip.</div>`;
+    : `<div class="empty-tracks">Select at least one Audio Track containing an audio one-shot clip.</div>`;
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -227,6 +239,13 @@ export function buildDialogUrl(
     flex: 1;
   }
 
+  .track-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
   .track-name {
     font-size: 12.2px;
     font-weight: 600;
@@ -234,6 +253,19 @@ export function buildDialogUrl(
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .src-badge {
+    flex-shrink: 0;
+    font-size: 9.2px;
+    font-weight: 600;
+    color: #9eb0bc;
+    border: 1px solid #4d5a64;
+    border-radius: 3px;
+    padding: 1px 4px;
+    line-height: 1.15;
+    letter-spacing: 0.2px;
   }
 
   .clip-name {
@@ -543,7 +575,8 @@ export function buildDialogUrl(
   <script>
     (function () {
       var hasSources = ${hasSources ? "true" : "false"};
-      var DONT_USE_VALUE = ${JSON.stringify(ROLE_DONT_USE)};
+      var submitted = false;
+      var DONT_USE_VALUE = ${safeJsonForScript(ROLE_DONT_USE)};
       var DEFAULT_FILL_BY_STYLE = {
         "ROLLING": 1,
         "STANDARD": 2,
@@ -556,7 +589,7 @@ export function buildDialogUrl(
       };
 
       var state = {
-        style: ${JSON.stringify(initialStyle)},
+        style: ${safeJsonForScript(initialStyle)},
         fillVariation: ${initialFillVar},
         scToHat: ${initialScToHat ? "true" : "false"},
         scToHatAdd: ${initialScToHatAdd ? "true" : "false"},
@@ -595,10 +628,14 @@ export function buildDialogUrl(
         var anyAssigned = roleSelects.some(function (sel) {
           return sel.value !== DONT_USE_VALUE;
         });
-        generateBtn.disabled = !(hasSources && anyAssigned);
+        generateBtn.disabled = submitted || !(hasSources && anyAssigned);
       }
 
       function sendResult(resultString) {
+        if (submitted) return;
+        submitted = true;
+        generateBtn.disabled = true;
+
         var msg = { method: "close_and_send", params: [String(resultString)] };
         if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
           window.chrome.webview.postMessage(msg);
@@ -613,7 +650,7 @@ export function buildDialogUrl(
       }
 
       function submitGenerate() {
-        if (generateBtn.disabled) return;
+        if (generateBtn.disabled || submitted) return;
         var assignments = roleSelects.map(function (sel) {
           return sel.value;
         });
@@ -756,7 +793,10 @@ function buildErrorDialogUrl(message: string): string {
   </div>
   <script>
     (function () {
+      var closed = false;
       function closeDialog() {
+        if (closed) return;
+        closed = true;
         var msg = { method: "close_and_send", params: ["ok"] };
         if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
           window.chrome.webview.postMessage(msg);
