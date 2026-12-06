@@ -2,7 +2,9 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ExtensionContext } from "@ableton-extensions/sdk";
 import {
+  ALL_FILL_VARIATIONS,
   ALL_ROLES,
+  ALL_STYLES,
   ASSIGNMENT_MEMORY_TTL_MS,
   ROLE_DONT_USE,
   type DialogConfig,
@@ -27,6 +29,21 @@ export function normalizeRoleValue(val: unknown): TrackRoleAssignment {
   return ROLE_DONT_USE;
 }
 
+export function normalizeStyleValue(val: unknown): StyleName {
+  if (typeof val === "string" && (ALL_STYLES as readonly string[]).includes(val)) {
+    return val as StyleName;
+  }
+  return "ROLLING";
+}
+
+export function normalizeFillVariation(val: unknown): FillVariation {
+  const num = Number(val);
+  if ((ALL_FILL_VARIATIONS as readonly number[]).includes(num)) {
+    return num as FillVariation;
+  }
+  return 1;
+}
+
 function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -34,11 +51,9 @@ function sanitizeLoadedState(raw: unknown, now: number): RememberedUiState | nul
     return null;
   }
 
-  const style: StyleName =
-    obj.style === "STANDARD" || obj.style === "STRAIGHT" ? obj.style : "ROLLING";
+  const style = normalizeStyleValue(obj.style);
   const bars: 8 | 16 = obj.bars === 8 ? 8 : 16;
-  const fillVariation: FillVariation =
-    obj.fillVariation === 2 || obj.fillVariation === 3 ? obj.fillVariation : 1;
+  const fillVariation = normalizeFillVariation(obj.fillVariation);
 
   const byKey: Record<string, RememberedAssignmentEntry> = {};
   if (obj.byKey && typeof obj.byKey === "object") {
@@ -87,7 +102,7 @@ function getSourceKeys(trackName: string, clipName: string, filePath: string): s
 function getStateFilePath(context: ExtensionContext<"1.0.0">): string | null {
   const dir = context.environment.storageDirectory ?? context.environment.tempDirectory;
   if (!dir) return null;
-  return path.join(dir, "dnbmaker_state_v3.json");
+  return path.join(dir, "dnbmaker_state_v4.json");
 }
 
 export async function loadRememberedState(
