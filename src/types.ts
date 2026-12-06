@@ -9,8 +9,8 @@ export const HAT_DUCK_KICK_DB = -5;
 export const HAT_DUCK_SNARE_DB = -3;
 export const ASSIGNMENT_MEMORY_TTL_MS = 10 * 60 * 1000;
 
-export const DIALOG_WIDTH = 520;
-export const DIALOG_HEIGHT = 630;
+export const DIALOG_WIDTH = 560;
+export const DIALOG_HEIGHT = 700;
 export const ERROR_DIALOG_WIDTH = 380;
 export const ERROR_DIALOG_HEIGHT = 210;
 
@@ -41,12 +41,25 @@ export const ALL_ROLES = [
   "Tom Add",
 ] as const;
 
+export const ALL_STYLES = [
+  "ROLLING",
+  "STANDARD",
+  "STRAIGHT",
+  "STEPPER",
+  "NEURO",
+  "JUNGLE",
+  "HALFTIME",
+  "DEEP MINIMAL",
+] as const;
+
+export const ALL_FILL_VARIATIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+
 export const ROLE_DONT_USE = "DON'T USE" as const;
 
 export type DrumRole = (typeof ALL_ROLES)[number];
 export type TrackRoleAssignment = DrumRole | typeof ROLE_DONT_USE;
-export type StyleName = "ROLLING" | "STANDARD" | "STRAIGHT";
-export type FillVariation = 1 | 2 | 3;
+export type StyleName = (typeof ALL_STYLES)[number];
+export type FillVariation = (typeof ALL_FILL_VARIATIONS)[number];
 
 export interface SourceTrackInfo {
   index: number;
