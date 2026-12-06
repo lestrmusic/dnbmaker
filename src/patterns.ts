@@ -2,13 +2,32 @@ import {
   EPS,
   HAT_DUCK_KICK_DB,
   HAT_DUCK_SNARE_DB,
-  HIT_MATCH_TOLERANCE,
   SNARE_GHOST_GAIN_DB,
+  TOTAL_BARS,
   type DrumRole,
   type FillVariation,
   type PatternEvent,
   type StyleName,
 } from "./types";
+
+const GRID_TICKS_PER_BEAT = 64;
+
+export function toGridTick(beat: number): number {
+  return Math.round(beat * GRID_TICKS_PER_BEAT);
+}
+
+function buildTickSet(times: number[]): Set<number> {
+  const set = new Set<number>();
+  for (const t of times) {
+    set.add(toGridTick(t));
+  }
+  return set;
+}
+
+function matchesTickSet(tickSet: Set<number>, beat: number): boolean {
+  const tick = toGridTick(beat);
+  return tickSet.has(tick) || tickSet.has(tick - 1) || tickSet.has(tick + 1);
+}
 
 function getFillCutStartOffset(variation: FillVariation, role: DrumRole): number | null {
   if (variation === 4 || variation === 5 || variation === 6) {
@@ -152,7 +171,6 @@ export function getFillEventsForBar(
 
 export function buildRolePattern(
   style: StyleName,
-  totalBars: 8 | 16,
   fillBars: Set<number>,
   fillVariation: FillVariation,
   role: DrumRole,
@@ -162,6 +180,7 @@ export function buildRolePattern(
   scToHatAdd: boolean,
   scFromKick: boolean,
   scFromSnare: boolean,
+  totalBars: number = TOTAL_BARS,
 ): PatternEvent[] {
   const halfBars = totalBars / 2;
   const times: number[] = [];
@@ -436,12 +455,13 @@ export function buildRolePattern(
     }
   }
 
+  const totalBeats = totalBars * 4;
   const uniqueTimes: number[] = [];
   filteredTimes.sort((a, b) => a - b);
   for (const t of filteredTimes) {
     if (
       t >= 0 &&
-      t < totalBars * 4 - EPS &&
+      t < totalBeats - EPS &&
       (uniqueTimes.length === 0 || t - uniqueTimes[uniqueTimes.length - 1]! > EPS)
     ) {
       uniqueTimes.push(t);
@@ -450,17 +470,17 @@ export function buildRolePattern(
 
   const isSidechainTarget =
     (role === "Hat" && scToHat) || (role === "Hat Add" && scToHatAdd);
+  const kickTickSet = isSidechainTarget && scFromKick ? buildTickSet(kickTimes) : null;
+  const snareTickSet = isSidechainTarget && scFromSnare ? buildTickSet(snareTimes) : null;
 
   return uniqueTimes.map((startTime) => {
     let gainDb = 0;
 
     if (role === "Snare Ghost") {
       gainDb = SNARE_GHOST_GAIN_DB;
-    } else if (isSidechainTarget && (scFromKick || scFromSnare)) {
-      const hitsKick =
-        scFromKick && kickTimes.some((kt) => Math.abs(kt - startTime) <= HIT_MATCH_TOLERANCE);
-      const hitsSnare =
-        scFromSnare && snareTimes.some((st) => Math.abs(st - startTime) <= HIT_MATCH_TOLERANCE);
+    } else if (isSidechainTarget && (kickTickSet || snareTickSet)) {
+      const hitsKick = kickTickSet ? matchesTickSet(kickTickSet, startTime) : false;
+      const hitsSnare = snareTickSet ? matchesTickSet(snareTickSet, startTime) : false;
 
       if (hitsKick && hitsSnare) {
         gainDb = Math.min(HAT_DUCK_KICK_DB, HAT_DUCK_SNARE_DB);
@@ -481,10 +501,14 @@ export function buildRolePattern(
         forceCutAt = barIdx * 4 + 2.0;
       }
 
-      // Clean tail cuts right before Fill 4..8 starts
+      // Clean tail cuts right before Fill 4..8 starts (including Snare/Ghost for razor-sharp air-drops)
       if (
         cutOffset !== null &&
-        (role === "Ride" || role === "Hat" || role === "Hat Add") &&
+        (role === "Ride" ||
+          role === "Hat" ||
+          role === "Hat Add" ||
+          role === "Snare" ||
+          role === "Snare Ghost") &&
         inBar < cutOffset - EPS
       ) {
         forceCutAt = barIdx * 4 + cutOffset;
