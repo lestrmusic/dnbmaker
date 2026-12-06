@@ -66,7 +66,7 @@ export function buildDialogUrl(
           <div class="track-row">
             <div class="track-info">
               <div class="track-name" title="${escapeHtml(src.trackName)}">${escapeHtml(src.trackName)}</div>
-              <div class="clip-name" title="${escapeHtml(src.clipName || src.fileBaseName)}">${escapeHtml(src.clipName || src.fileBaseName || "Audio Clip")}</div>
+              <div class="clip-name" title="${escapeHtml(src.baseClipName || src.fileBaseName)}">${escapeHtml(src.baseClipName || src.fileBaseName || "Audio Clip")}</div>
             </div>
             <select class="role-select" data-track-idx="${src.index}">
               ${roleOptionsHtml(src.suggestedRole)}
@@ -199,8 +199,8 @@ export function buildDialogUrl(
     flex: 1;
     display: flex;
     flex-direction: column;
-    min-height: 130px;
-    max-height: 205px;
+    min-height: 145px;
+    max-height: 235px;
   }
 
   .tracks-list {
@@ -288,7 +288,7 @@ export function buildDialogUrl(
 
   .bottom-controls {
     display: grid;
-    grid-template-columns: 1.15fr 1.15fr;
+    grid-template-columns: 1.05fr 1.15fr;
     gap: 10px;
   }
 
@@ -301,7 +301,22 @@ export function buildDialogUrl(
   .check-inline {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .sc-subtitle {
+    margin: 1px 0 7px 0;
+    padding: 3px 6px;
+    border: 1px solid #59656e;
+    border-radius: 3px;
+    background: transparent;
+    color: #a9b6bf;
+    font-size: 9.4px;
+    font-weight: 600;
+    letter-spacing: 0.45px;
+    text-align: center;
+    line-height: 1.2;
   }
 
   .sub-label {
@@ -309,21 +324,21 @@ export function buildDialogUrl(
     font-weight: 600;
     color: #9bb0be;
     letter-spacing: 0.3px;
-    padding: 0 5px;
+    padding: 0 4px;
     margin-bottom: 3px;
   }
 
   .sub-section + .sub-section {
     margin-top: 6px;
-    padding-top: 5px;
+    padding-top: 6px;
     border-top: 1px solid #44505a;
   }
 
   .check-row {
     display: flex;
     align-items: center;
-    gap: 7px;
-    padding: 2.5px 5px;
+    gap: 6px;
+    padding: 2.5px 4px;
     border-radius: 4px;
     cursor: pointer;
     transition: background 0.12s ease, opacity 0.12s ease;
@@ -339,8 +354,8 @@ export function buildDialogUrl(
   }
 
   .checkbox {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
     border: 1.5px solid #8a969e;
     border-radius: 4px;
     background: #252d33;
@@ -352,8 +367,8 @@ export function buildDialogUrl(
   }
 
   .checkbox svg {
-    width: 10px;
-    height: 10px;
+    width: 9.5px;
+    height: 9.5px;
     opacity: 0;
     stroke: #1b2227;
     stroke-width: 2.8;
@@ -372,7 +387,7 @@ export function buildDialogUrl(
   }
 
   .check-label {
-    font-size: 12px;
+    font-size: 11.6px;
     color: #e6edf2;
     font-weight: 500;
     white-space: nowrap;
@@ -382,7 +397,7 @@ export function buildDialogUrl(
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 4px;
-    margin-top: 10px;
+    margin-top: 9px;
   }
 
   .fill-var-grid .pill-btn {
@@ -390,40 +405,12 @@ export function buildDialogUrl(
     font-size: 10.6px;
   }
 
-  .sc-callout {
-    margin-top: 8px;
-    padding: 5px 7px;
-    border-radius: 4px;
-    border: 1px solid #59b4d9;
-    background: #263944;
-    color: #cfeefb;
-    font-size: 9.8px;
-    font-weight: 700;
-    letter-spacing: 0.45px;
-    text-align: center;
-    line-height: 1.25;
-  }
-
-  .undo-notice {
-    border: 1px solid #7d8991;
-    border-left: 3px solid #e3b256;
-    border-radius: 5px;
-    background: #232b31;
-    padding: 6px 10px;
-    color: #e8dec5;
-    font-size: 10.3px;
-    font-weight: 600;
-    letter-spacing: 0.3px;
-    text-align: center;
-    line-height: 1.35;
-  }
-
   .actions {
     display: flex;
     justify-content: center;
     gap: 12px;
     width: 72%;
-    margin: 0 auto;
+    margin: 2px auto 0 auto;
   }
 
   .btn {
@@ -533,6 +520,7 @@ export function buildDialogUrl(
 
         <fieldset class="group">
           <legend>SIDECHAIN</legend>
+          <div class="sc-subtitle">USING CLIP GAIN FOR DUCKING</div>
           <div class="sub-section">
             <div class="sub-label">To:</div>
             <div class="check-inline">
@@ -552,7 +540,7 @@ export function buildDialogUrl(
           </div>
           <div class="sub-section">
             <div class="sub-label">From:</div>
-            <div class="check-list">
+            <div class="check-inline">
               <div class="check-row" id="scFromKickCheck" role="checkbox" aria-checked="true" tabindex="0">
                 <div class="checkbox">
                   <svg viewBox="0 0 14 14"><polyline points="2.5 7.5 5.8 10.5 11.5 3.5"></polyline></svg>
@@ -567,11 +555,8 @@ export function buildDialogUrl(
               </div>
             </div>
           </div>
-          <div class="sc-callout">USING CLIP GAIN FOR DUCKING</div>
         </fieldset>
       </div>
-
-      <div class="undo-notice">USE &quot;UNDO HISTORY&quot; FOR CORRECT UN-DO FUNCTION - CLICK RIGHT UNDER LAST &quot;CUSTOM ACTION&quot;</div>
 
       <div class="actions">
         <button type="button" class="btn btn-primary" id="generateBtn"${hasSources ? "" : " disabled"}>Generate</button>
