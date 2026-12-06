@@ -30,9 +30,6 @@ export function buildDialogUrl(
 ): string {
   const hasSources = sources.length > 0;
   const initialStyle: StyleName = savedState?.style ?? "ROLLING";
-  const initialBars: 8 | 16 = savedState?.bars ?? 16;
-  const initialFill8: boolean = savedState ? savedState.fillBar8 : false;
-  const initialFill16: boolean = savedState ? savedState.fillBar16 : true;
   const initialFillVar: FillVariation = savedState?.fillVariation ?? 1;
   const initialScToHat: boolean = savedState ? savedState.scToHat : true;
   const initialScToHatAdd: boolean = savedState ? savedState.scToHatAdd : false;
@@ -133,12 +130,6 @@ export function buildDialogUrl(
     min-height: 0;
   }
 
-  .top-controls {
-    display: grid;
-    grid-template-columns: 3.15fr 1fr;
-    gap: 10px;
-  }
-
   fieldset.group {
     border: 1px solid #7d8991;
     border-radius: 6px;
@@ -158,25 +149,19 @@ export function buildDialogUrl(
   .style-grid {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 5px;
-  }
-
-  .length-col {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
+    gap: 6px;
   }
 
   .pill-btn {
     width: 100%;
-    height: 26px;
+    height: 27px;
     border-radius: 4px;
     border: 1px solid #7d8991;
     background: #252d33;
     color: #cfd8df;
-    font-size: 10.6px;
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.15px;
+    letter-spacing: 0.2px;
     cursor: pointer;
     padding: 0 4px;
     white-space: nowrap;
@@ -199,8 +184,8 @@ export function buildDialogUrl(
     flex: 1;
     display: flex;
     flex-direction: column;
-    min-height: 145px;
-    max-height: 235px;
+    min-height: 150px;
+    max-height: 245px;
   }
 
   .tracks-list {
@@ -292,10 +277,22 @@ export function buildDialogUrl(
     gap: 10px;
   }
 
-  .check-list {
+  .fill-fieldset {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    justify-content: center;
+  }
+
+  .fill-var-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin: auto 0;
+  }
+
+  .fill-var-grid .pill-btn {
+    height: 32px;
+    font-size: 11px;
   }
 
   .check-inline {
@@ -344,13 +341,8 @@ export function buildDialogUrl(
     transition: background 0.12s ease, opacity 0.12s ease;
   }
 
-  .check-row:hover:not(.disabled) {
+  .check-row:hover {
     background: rgba(255, 255, 255, 0.05);
-  }
-
-  .check-row.disabled {
-    opacity: 0.4;
-    cursor: default;
   }
 
   .checkbox {
@@ -391,18 +383,6 @@ export function buildDialogUrl(
     color: #e6edf2;
     font-weight: 500;
     white-space: nowrap;
-  }
-
-  .fill-var-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 4px;
-    margin-top: 9px;
-  }
-
-  .fill-var-grid .pill-btn {
-    height: 24px;
-    font-size: 10.6px;
   }
 
   .actions {
@@ -472,22 +452,12 @@ export function buildDialogUrl(
     </div>
 
     <div class="content">
-      <div class="top-controls">
-        <fieldset class="group">
-          <legend>Style</legend>
-          <div class="style-grid" id="styleRow">
-            ${styleButtonsHtml}
-          </div>
-        </fieldset>
-
-        <fieldset class="group">
-          <legend>Length</legend>
-          <div class="length-col" id="lengthRow">
-            <button type="button" class="pill-btn" data-bars="8">8 bars</button>
-            <button type="button" class="pill-btn" data-bars="16">16 bars</button>
-          </div>
-        </fieldset>
-      </div>
+      <fieldset class="group">
+        <legend>Style</legend>
+        <div class="style-grid" id="styleRow">
+          ${styleButtonsHtml}
+        </div>
+      </fieldset>
 
       <fieldset class="group tracks-fieldset">
         <legend>One-Shot Assignment</legend>
@@ -497,22 +467,8 @@ export function buildDialogUrl(
       </fieldset>
 
       <div class="bottom-controls">
-        <fieldset class="group">
+        <fieldset class="group fill-fieldset">
           <legend>Fill</legend>
-          <div class="check-list">
-            <div class="check-row" id="fill8Check" role="checkbox" aria-checked="false" tabindex="0">
-              <div class="checkbox">
-                <svg viewBox="0 0 14 14"><polyline points="2.5 7.5 5.8 10.5 11.5 3.5"></polyline></svg>
-              </div>
-              <span class="check-label">End of 8th bar</span>
-            </div>
-            <div class="check-row" id="fill16Check" role="checkbox" aria-checked="true" tabindex="0">
-              <div class="checkbox">
-                <svg viewBox="0 0 14 14"><polyline points="2.5 7.5 5.8 10.5 11.5 3.5"></polyline></svg>
-              </div>
-              <span class="check-label">End of 16th bar</span>
-            </div>
-          </div>
           <div class="fill-var-grid" id="fillVarRow">
             ${fillButtonsHtml}
           </div>
@@ -601,9 +557,6 @@ export function buildDialogUrl(
 
       var state = {
         style: ${JSON.stringify(initialStyle)},
-        bars: ${initialBars},
-        fillBar8: ${initialFill8 ? "true" : "false"},
-        fillBar16: ${initialFill16 ? "true" : "false"},
         fillVariation: ${initialFillVar},
         scToHat: ${initialScToHat ? "true" : "false"},
         scToHatAdd: ${initialScToHatAdd ? "true" : "false"},
@@ -612,21 +565,17 @@ export function buildDialogUrl(
       };
 
       var styleBtns = Array.prototype.slice.call(document.querySelectorAll("#styleRow .pill-btn"));
-      var lengthBtns = Array.prototype.slice.call(document.querySelectorAll("#lengthRow .pill-btn"));
       var fillVarBtns = Array.prototype.slice.call(document.querySelectorAll("#fillVarRow .pill-btn"));
       var roleSelects = Array.prototype.slice.call(document.querySelectorAll(".role-select"));
 
-      var fill8El = document.getElementById("fill8Check");
-      var fill16El = document.getElementById("fill16Check");
       var scToHatEl = document.getElementById("scToHatCheck");
       var scToHatAddEl = document.getElementById("scToHatAddCheck");
       var scFromKickEl = document.getElementById("scFromKickCheck");
       var scFromSnareEl = document.getElementById("scFromSnareCheck");
       var generateBtn = document.getElementById("generateBtn");
 
-      function setCheckUi(el, checked, disabled) {
+      function setCheckUi(el, checked) {
         el.classList.toggle("checked", Boolean(checked));
-        el.classList.toggle("disabled", Boolean(disabled));
         el.setAttribute("aria-checked", checked ? "true" : "false");
       }
 
@@ -634,20 +583,14 @@ export function buildDialogUrl(
         styleBtns.forEach(function (btn) {
           btn.classList.toggle("active", btn.getAttribute("data-style") === state.style);
         });
-        lengthBtns.forEach(function (btn) {
-          btn.classList.toggle("active", Number(btn.getAttribute("data-bars")) === state.bars);
-        });
         fillVarBtns.forEach(function (btn) {
           btn.classList.toggle("active", Number(btn.getAttribute("data-fill")) === state.fillVariation);
         });
 
-        var disable16 = state.bars === 8;
-        setCheckUi(fill8El, state.fillBar8, false);
-        setCheckUi(fill16El, !disable16 && state.fillBar16, disable16);
-        setCheckUi(scToHatEl, state.scToHat, false);
-        setCheckUi(scToHatAddEl, state.scToHatAdd, false);
-        setCheckUi(scFromKickEl, state.scFromKick, false);
-        setCheckUi(scFromSnareEl, state.scFromSnare, false);
+        setCheckUi(scToHatEl, state.scToHat);
+        setCheckUi(scToHatAddEl, state.scToHatAdd);
+        setCheckUi(scFromKickEl, state.scFromKick);
+        setCheckUi(scFromSnareEl, state.scFromSnare);
 
         var anyAssigned = roleSelects.some(function (sel) {
           return sel.value !== DONT_USE_VALUE;
@@ -677,9 +620,6 @@ export function buildDialogUrl(
         sendResult(
           JSON.stringify({
             style: state.style,
-            bars: state.bars,
-            fillBar8: state.fillBar8,
-            fillBar16: state.bars === 16 && state.fillBar16,
             fillVariation: state.fillVariation,
             scToHat: state.scToHat,
             scToHatAdd: state.scToHatAdd,
@@ -698,22 +638,6 @@ export function buildDialogUrl(
         });
       });
 
-      lengthBtns.forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          var nextBars = Number(btn.getAttribute("data-bars"));
-          if (nextBars !== state.bars) {
-            state.bars = nextBars;
-            if (nextBars === 8) {
-              state.fillBar8 = true;
-            } else {
-              state.fillBar8 = false;
-              state.fillBar16 = true;
-            }
-          }
-          syncUi();
-        });
-      });
-
       fillVarBtns.forEach(function (btn) {
         btn.addEventListener("click", function () {
           state.fillVariation = Number(btn.getAttribute("data-fill"));
@@ -721,9 +645,8 @@ export function buildDialogUrl(
         });
       });
 
-      function bindToggle(el, getter, setter, isDisabledFn) {
+      function bindToggle(el, getter, setter) {
         function toggle() {
-          if (isDisabledFn && isDisabledFn()) return;
           setter(!getter());
           syncUi();
         }
@@ -736,17 +659,6 @@ export function buildDialogUrl(
         });
       }
 
-      bindToggle(
-        fill8El,
-        function () { return state.fillBar8; },
-        function (v) { state.fillBar8 = v; },
-      );
-      bindToggle(
-        fill16El,
-        function () { return state.fillBar16; },
-        function (v) { state.fillBar16 = v; },
-        function () { return state.bars === 8; },
-      );
       bindToggle(
         scToHatEl,
         function () { return state.scToHat; },
@@ -887,7 +799,6 @@ export function parseDialogConfig(raw: string, expectedTrackCount: number): Dial
     if (!parsed || typeof parsed !== "object") return null;
 
     const style = normalizeStyleValue(parsed.style);
-    const bars: 8 | 16 = parsed.bars === 8 ? 8 : 16;
     const fillVariation = normalizeFillVariation(parsed.fillVariation);
 
     const rawAssignments = Array.isArray(parsed.assignments) ? parsed.assignments : [];
@@ -898,9 +809,6 @@ export function parseDialogConfig(raw: string, expectedTrackCount: number): Dial
 
     return {
       style,
-      bars,
-      fillBar8: Boolean(parsed.fillBar8),
-      fillBar16: bars === 16 && Boolean(parsed.fillBar16),
       fillVariation,
       scToHat: Boolean(parsed.scToHat),
       scToHatAdd: Boolean(parsed.scToHatAdd),
