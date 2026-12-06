@@ -6,15 +6,16 @@ export const FADE_OUT_MS = 3;
 export const SNARE_GHOST_GAIN_DB = -9;
 export const HAT_DUCK_KICK_DB = -5;
 export const HAT_DUCK_SNARE_DB = -3;
-export const ASSIGNMENT_MEMORY_TTL_MS = 60 * 60 * 1000;
+export const ASSIGNMENT_MEMORY_TTL_MS = 5 * 60 * 1000;
 export const MAX_REMEMBERED_KEYS = 200;
 export const BACKUP_CLIP_PREFIX = "[BAK] ";
 
 export const TOTAL_BARS = 16 as const;
+export const LIGHT_FILL_BAR_INDEX = 7 as const;
 export const FILL_BAR_INDEX = 15 as const;
 
 export const DIALOG_WIDTH = 560;
-export const DIALOG_HEIGHT = 580;
+export const DIALOG_HEIGHT = 515;
 export const ERROR_DIALOG_WIDTH = 380;
 export const ERROR_DIALOG_HEIGHT = 210;
 
@@ -36,6 +37,7 @@ export const PALETTE_COLORS = [
 export const ALL_ROLES = [
   "Kick",
   "Snare",
+  "Snare Layer",
   "Snare Ghost",
   "Hat",
   "Hat Add",
@@ -46,24 +48,23 @@ export const ALL_ROLES = [
 ] as const;
 
 export const ALL_STYLES = [
-  "ROLLING",
   "STANDARD",
   "STRAIGHT",
+  "ROLLING",
+  "MINIMAL",
   "STEPPER",
   "NEURO",
+  "TECHSTEP",
   "JUNGLE",
+  "FUNKY",
   "HALFTIME",
-  "DEEP MINIMAL",
 ] as const;
-
-export const ALL_FILL_VARIATIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 export const ROLE_DONT_USE = "DON'T USE" as const;
 
 export type DrumRole = (typeof ALL_ROLES)[number];
 export type TrackRoleAssignment = DrumRole | typeof ROLE_DONT_USE;
 export type StyleName = (typeof ALL_STYLES)[number];
-export type FillVariation = (typeof ALL_FILL_VARIATIONS)[number];
 
 export interface DecodedAudio {
   sampleRate: number;
@@ -84,13 +85,13 @@ export interface SourceTrackInfo {
   fileBaseName: string;
   filePath: string;
   sourceBarLabel: string;
-  isFromBackup: boolean;
+  isAtOrAfterPatternEnd: boolean;
+  hasGeneratedContent: boolean;
   suggestedRole: TrackRoleAssignment;
 }
 
 export interface DialogConfig {
   style: StyleName;
-  fillVariation: FillVariation;
   scToHat: boolean;
   scToHatAdd: boolean;
   scFromKick: boolean;
@@ -106,7 +107,6 @@ export interface RememberedAssignmentEntry {
 export interface RememberedUiState {
   updatedAt: number;
   style: StyleName;
-  fillVariation: FillVariation;
   scToHat: boolean;
   scToHatAdd: boolean;
   scFromKick: boolean;
